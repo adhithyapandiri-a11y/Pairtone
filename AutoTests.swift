@@ -2,6 +2,16 @@ import Foundation
 
 @main struct Tests {
     static func main(){
+        func key(_ code:Int,_ flags:Int,_ modified:Bool=false)->VolumeKey? {
+            VolumeKey.decode(subtype:8,data:(code<<16)|flags,modified:modified)
+        }
+        precondition(key(0,0xa00) == .step(5))
+        precondition(key(1,0xa00) == .step(-5))
+        precondition(key(1,0xa01) == .step(-5))
+        precondition(key(0,0xb00) == .release && key(1,0xb00) == .release)
+        precondition(key(7,0xa00)==nil && key(2,0xa00)==nil && key(0,0xa00,true)==nil)
+        precondition(VolumeKey.decode(subtype:1,data:0xa00,modified:false)==nil)
+        print("PASS: volume up, down, repeat, release and unrelated key pass-through.")
         var mix=Mix()
         precondition(mix.gain(.mac)==1 && mix.gain(.bluetooth)==1 && mix.canMeasure)
         mix.set(.master,50)

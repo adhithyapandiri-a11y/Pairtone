@@ -6,8 +6,31 @@ import ServiceManagement
 final class Model: ObservableObject {
     @Published var devices = [[String:String]]()
     @Published var selected = ""
-    @Published var active = false
-    @Published var stage = 0
+    @Published var active = false { didSet {syncKeys()} }
+    @Published var stage = 0 { didSet {syncKeys()} }
+    @Published var keyMode:KeyMode = .inactive
+    @Published var useKeys = true {
+        didSet {prefs.set(useKeys,forKey:"useVolumeKeys");syncKeys()}
+    }
+    private let keys=KeyRouter()
+    var showLevel:((Mix)->Void)?
+    func syncKeys() {
+        let next=keys.sync(active:active,busy:busy,wanted:useKeys)
+        if keyMode != next {keyMode=next}
+    }
+    func requestKeys(){
+        let prompt=kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        let trusted=AXIsProcessTrustedWithOptions([prompt:true] as CFDictionary)
+        if !trusted {
+            NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+        }
+        syncKeys()
+    }
+    func adjustMaster(_ step:Int){
+        guard active && !busy && useKeys && !selected.isEmpty else{return}
+        setLevel(.master,mix.level(.master)+step)
+        showLevel?(mix)
+    }
     @Published var offset = 0.0
     @Published private(set) var mix = Mix()
     private var volumeKey:String { "mix." + selected }
@@ -47,6 +70,8 @@ final class Model: ObservableObject {
     var targetLabel:String { selected.isEmpty ? (autoName.isEmpty ? "speaker" : autoName) : name }
     var showCountdown: () -> Void = {}
     func configure() {
+        keys.onStep = { [weak self] amount in self?.adjustMaster(amount) }
+        useKeys=prefs.object(forKey:"useVolumeKeys") as? Bool ?? true
         let first = !prefs.bool(forKey:"configured.v2")
         upgrading = first || CommandLine.arguments.contains("--restore")
         verify = prefs.object(forKey:"autoCheck") as? Bool ?? true
@@ -296,6 +321,7 @@ final class Model: ObservableObject {
         }
     }
     func shutdown(){
+        _=keys.sync(active:false,busy:false,wanted:false)
         if stage == 3 || stage == 4 {engine.cancel()}
         queue.sync {engine.stop()}
     }
@@ -323,6 +349,7 @@ private final class GlassHost: NSHostingView<Content> {
 
 final class AppDelegate:NSObject,NSApplicationDelegate {
     let model = Model()
+    private lazy var feedback=FeedbackPanel()
     var status:NSStatusItem!
     var window:NSPanel!
     var timer:Timer?
@@ -350,6 +377,10 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
         window.level = .floating
         window.title="Pairtone"
         window.appearance=NSAppearance(named:.darkAqua)
+        model.showLevel = { [weak self] mix in
+            guard let self,!self.window.isVisible else{return}
+            self.feedback.show(mix)
+        }
         window.contentView=host
         window.setContentSize(host.fittingSize)
         model.showCountdown = { [weak self] in
@@ -363,9 +394,13 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
         events.addObserver(self,selector:#selector(sleeping),name:NSWorkspace.willSleepNotification,object:nil)
         events.addObserver(self,selector:#selector(waking),name:NSWorkspace.didWakeNotification,object:nil)
         if first || CommandLine.arguments.contains("--show") {show()}
+        if CommandLine.arguments.contains("--resume-audio") && !model.selected.isEmpty {
+            model.start(calibrate:false)
+        }
         timer = Timer.scheduledTimer(withTimeInterval:0.7,repeats:true){[weak self] _ in
             guard let self else{return}
             if self.model.active || self.window.isVisible || !self.model.autoID.isEmpty {self.model.refresh()}
+            if self.model.active {self.model.syncKeys()}
             if self.transient {
                 if self.window.isKeyWindow || !self.window.isVisible { self.transient=false }
                 else if self.model.countdown==0 && !self.model.busy {

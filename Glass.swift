@@ -351,6 +351,15 @@ struct Content: View {
             if m.pinned {
                 setting("Check with tones on reconnect","waveform",Binding(get:{m.verify},set:{m.setVerify($0)})).disabled(m.busy)
             }
+            setting("Use volume keys for master","keyboard",Binding(get:{m.useKeys},set:{m.useKeys=$0}))
+                .help("Control Pairtone with Volume Up and Down while routing is on.")
+            if m.keyMode == .fallback || m.keyMode == .conflict {
+                HStack {
+                    Text(m.keyMode == .fallback ? "Use ⌃⌥↑ / ⌃⌥↓ for now" : "Shortcut unavailable")
+                    Spacer()
+                    Button("Enable direct keys"){m.requestKeys()}.buttonStyle(.plain).foregroundStyle(seafoam)
+                }.font(.system(size:12,weight:.medium))
+            }
             setting("Open at login","power",Binding(get:{m.login},set:{m.setLogin($0)}))
             if !m.loginIssue.isEmpty {
                 Button(m.loginIssue){SMAppService.openSystemSettingsLoginItems()}.foregroundStyle(amber).buttonStyle(.plain)
@@ -376,5 +385,52 @@ struct Content: View {
         .padding(3).frame(width:392)
         .foregroundStyle(Color.white).font(.system(size:13,weight:.medium))
         .environment(\.colorScheme,.dark)
+    }
+}
+
+struct VolumeFeedback:View {
+    let percent:Int
+    let muted:Bool
+    var body:some View {
+        HStack(spacing:10) {
+            Image(systemName:muted || percent==0 ? "speaker.slash.fill" : percent<35 ? "speaker.wave.1.fill" : percent<70 ? "speaker.wave.2.fill":"speaker.wave.3.fill")
+                .frame(width:23)
+            Text("Pairtone").fontWeight(.semibold)
+            ZStack(alignment:.leading){
+                Capsule().fill(.white.opacity(0.24))
+                Capsule().fill(muted ? amber:seafoam).frame(width:CGFloat(percent))
+            }.frame(width:100,height:7)
+            Text("\(percent)%").monospacedDigit().frame(width:40,alignment:.trailing)
+        }.font(.system(size:13)).foregroundStyle(.white)
+        .padding(.horizontal,18).frame(width:300,height:48).pane(24)
+        .environment(\.colorScheme,.dark)
+    }
+}
+
+final class FeedbackPanel {
+    private let panel = NSPanel(contentRect:NSRect(x:0,y:0,width:300,height:48),
+                                styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+    private let host=NSHostingView(rootView:VolumeFeedback(percent:0,muted:false))
+    private var hide:DispatchWorkItem?
+    init(){
+        panel.level = .statusBar
+        panel.backgroundColor = .clear
+        panel.isOpaque=false
+        panel.hasShadow=false
+        panel.ignoresMouseEvents=true
+        panel.hidesOnDeactivate=false
+        panel.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
+        panel.contentView=host
+    }
+    func show(_ mix:Mix){
+        guard let screen=NSScreen.screens.first(where:{$0.frame.contains(NSEvent.mouseLocation)}) ?? NSScreen.main else{return}
+        hide?.cancel()
+        host.rootView=VolumeFeedback(percent:mix.level(.master),muted:mix.muted(.master))
+        let frame=screen.visibleFrame
+        panel.setFrameOrigin(NSPoint(x:frame.midX-150,y:frame.maxY-64))
+        panel.orderFrontRegardless()
+        let dismiss=DispatchWorkItem{[weak self] in self?.panel.orderOut(nil)}
+        hide=dismiss
+        DispatchQueue.main.asyncAfter(deadline:.now()+1.15,execute:dismiss)
     }
 }
