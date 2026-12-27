@@ -4,7 +4,7 @@ Pairtone is a macOS menu bar app that plays audio through your MacBook speakers 
 
 ## Build and run
 
-You'll need macOS 14.2 or later and recent Xcode Command Line Tools with Swift and Clang. Pairtone has been tested on Apple silicon. It uses Core Audio and requires no additional audio driver.
+You'll need macOS 14.2 or later and Xcode Command Line Tools with Swift, Clang and the macOS 26 SDK or newer. Pairtone has been tested on Apple silicon. It uses Core Audio and requires no additional audio driver.
 
 ```sh
 git clone https://github.com/adhithyapandiri-a11y/Pairtone.git
@@ -22,9 +22,15 @@ The build script runs the tests and signs the local app with an ad hoc signature
 3. Keep the room quiet for about 13 seconds. Six chirps measure the gap and six more check the correction. Pairtone saves a new delay only when the second pass measures a gap of 6 ms or less at the Mac microphone.
 4. Resume playback. If you hear a slight echo from your seat, use the **−** and **+** buttons to adjust the delay in 1 ms steps. Move right if the Mac plays first and left if Bluetooth plays first.
 
+## The glass panel
+
+Pairtone 1.3 uses native Liquid Glass on macOS 26 and later. Each section shows the live background behind the panel. On older supported versions the panel uses translucent system material. For solid panels, enable Reduce Transparency in System Settings → Accessibility → Display.
+
+Drag the Pairtone name to move the panel. The × button or Command-W hides it while playback continues. Click the menu bar waveform to reopen it. The switch beside the name turns audio routing on and off.
+
 ## Adjust volume
 
-Use **Master volume** to change both outputs together. The sliders under the speaker names let you balance the Mac and Bluetooth speaker independently. Click the speaker icon beside any slider to mute or unmute it without losing its level. Pairtone remembers the levels and mute states for each Bluetooth speaker.
+Use **Master volume** to change both outputs together. The sliders under the speaker names let you balance the Mac and Bluetooth speaker independently. Click the master speaker icon, the laptop icon or the Bluetooth speaker icon to mute or unmute that channel without losing its level. Pairtone remembers the levels and mute states for each Bluetooth speaker.
 
 The controls apply while Pairtone is routing audio. At 100%, Pairtone passes the signal through at its existing level. A master level of 50% and a speaker level of 50% give that speaker 25% of the original signal amplitude. Volume changes leave your hardware levels and timing correction alone. If you turn routing off, regular macOS audio resumes at its own volume, even if Pairtone was muted.
 

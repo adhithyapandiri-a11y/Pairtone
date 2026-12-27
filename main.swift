@@ -3,11 +3,6 @@ import SwiftUI
 import AVFoundation
 import ServiceManagement
 
-private let mint = Color(red:0.45, green:0.94, blue:0.80)
-private let muted = Color(red:0.69, green:0.74, blue:0.78)
-private let ink = Color(red:0.06, green:0.085, blue:0.105)
-private let panel = Color(red:0.105, green:0.135, blue:0.165)
-
 final class Model: ObservableObject {
     @Published var devices = [[String:String]]()
     @Published var selected = ""
@@ -306,168 +301,26 @@ final class Model: ObservableObject {
     }
 }
 
-struct Meter: View {
-    let offset:Double
-    let busy:Bool
-    var body:some View {
-        Canvas { ctx,size in
-            let center = size.width/2
-            for n in -22...22 {
-                let x = center + CGFloat(n)*size.width/46
-                let h:CGFloat = n == 0 ? 28 : (n%5 == 0 ? 15:7)
-                let used = Double(n)*offset > 0 && abs(Double(n)) <= abs(offset)*22/500
-                ctx.fill(Path(roundedRect:CGRect(x:x-1,y:(size.height-h)/2,width:2,height:h),cornerRadius:1),
-                         with:.color(n == 0 ? .white : used ? mint:.white.opacity(0.25)))
+private final class GlassPanel: NSPanel {
+    override var canBecomeKey:Bool {true}
+    override func cancelOperation(_ sender:Any?) {orderOut(nil)}
+    override func sendEvent(_ event:NSEvent) {
+        // Let the title area move the panel, leaving all controls interactive.
+        if event.type == .leftMouseDown {
+            let p = event.locationInWindow
+            if p.x >= 12 && p.x < 188 && frame.height-p.y < 59 {
+                performDrag(with:event)
+                return
             }
-            let x = center + offset/500 * 22*size.width/46
-            ctx.fill(Path(roundedRect:CGRect(x:x-2,y:1,width:4,height:size.height-2),cornerRadius:2),with:.color(mint))
-        }.frame(height:32).opacity(busy ? 0.35:1)
+        }
+        super.sendEvent(event)
     }
 }
 
-struct Content: View {
-    @ObservedObject var m:Model
-    func device(_ icon:String,_ name:String,_ ms:Double)->some View {
-        HStack(spacing:11){
-            Image(systemName:icon).font(.system(size:17)).foregroundStyle(mint).frame(width:23)
-            Text(name).lineLimit(1).font(.system(size:14,weight:.medium))
-            Spacer()
-            Text(ms > 0.049 ? String(format:"+%.1f ms",ms):"0 ms").monospacedDigit().foregroundStyle(muted)
-        }.frame(height:27)
-    }
-    func level(_ fader:Fader,_ title:String)->some View {
-        let volume=m.mix.level(fader)
-        let silenced=m.mix.muted(fader)
-        let icon = silenced ? "speaker.slash.fill" : volume==0 ? "speaker.fill" : volume<35 ? "speaker.wave.1.fill" : volume<70 ? "speaker.wave.2.fill" : "speaker.wave.3.fill"
-        let action = (silenced ? "Unmute " : "Mute ")+title
-        return HStack(spacing:8){
-            Button { m.toggleMute(fader) } label:{
-                Image(systemName:icon).frame(width:24,height:22).contentShape(Rectangle())
-                    .foregroundStyle(silenced ? Color.orange : mint)
-            }.buttonStyle(.plain).help(action).accessibilityLabel(action)
-            Slider(value:Binding(get:{Double(m.mix.level(fader))},set:{m.setLevel(fader,Int($0.rounded()))}),in:0...100) {
-                Text(title+" volume")
-            }.labelsHidden().controlSize(.small).tint(silenced ? muted : mint)
-                .accessibilityValue("\(volume) percent").help("Adjust "+title+" in Pairtone")
-            Text("\(volume)%").font(.system(size:12,weight:.medium).monospacedDigit())
-                .foregroundStyle(silenced ? Color.orange : muted).frame(width:38,alignment:.trailing)
-        }.disabled(m.busy || m.selected.isEmpty)
-    }
-    func step(_ delta:Double)->some View {
-        Button {m.adjust(m.offset.rounded()+delta)} label:{
-            Image(systemName:delta > 0 ? "plus":"minus").font(.system(size:13,weight:.semibold))
-                .frame(width:32,height:30).background(.white.opacity(0.08),in:RoundedRectangle(cornerRadius:9))
-        }.buttonStyle(.plain).help(delta > 0 ? "Delay the Mac by 1 ms":"Delay Bluetooth by 1 ms")
-    }
-    var body:some View {
-        VStack(alignment:.leading,spacing:12){
-            HStack(spacing:10){
-                Image(systemName:"waveform").font(.system(size:22,weight:.semibold)).foregroundStyle(mint)
-                Text("Pairtone").font(.system(size:22,weight:.semibold,design:.rounded))
-                Spacer()
-                Text(m.active ? (m.mix.gain(.mac)==0 && m.mix.gain(.bluetooth)==0 ? "Muted" : m.receiving ? "Playing":"On"):"Off").foregroundStyle(m.active ? mint:muted)
-                Toggle("Route audio",isOn:Binding(get:{m.active},set:{ if $0 {m.start(calibrate:false)} else {m.manualStop()} }))
-                    .toggleStyle(.switch).labelsHidden().tint(mint).disabled(m.busy || m.selected.isEmpty)
-            }
-            VStack(spacing:7){
-                HStack {
-                    Text("Master volume").fontWeight(.semibold)
-                    Spacer()
-                    level(.master,"Master")
-                }
-                Divider()
-                device("laptopcomputer","MacBook Air Speakers",max(0,m.offset))
-                level(.mac,"MacBook speakers")
-                if m.devices.count > 1 {
-                    Menu { ForEach(m.devices.indices,id:\.self){i in
-                        Button(m.devices[i]["name"] ?? ""){m.choose(m.devices[i]["uid"] ?? "")}
-                    }} label:{device("hifispeaker",m.name,max(0,-m.offset))}.disabled(m.active || m.busy)
-                } else {device("hifispeaker",m.name,max(0,-m.offset))}
-                level(.bluetooth,m.name)
-            }.padding(.horizontal,15).padding(.vertical,12).background(panel,in:RoundedRectangle(cornerRadius:15))
-            VStack(spacing:10){
-                HStack{
-                    Text("Timing adjustment").fontWeight(.medium)
-                    Spacer()
-                    Button("Reset"){m.adjust(0)}.buttonStyle(.plain).foregroundStyle(mint).disabled(m.offset==0)
-                }
-                HStack(spacing:9){
-                    step(-1)
-                    Meter(offset:m.offset,busy:m.busy).contentShape(Rectangle())
-                        .overlay(GeometryReader{g in Color.clear.contentShape(Rectangle()).gesture(DragGesture(minimumDistance:0).onChanged{v in
-                            m.adjust(((v.location.x/g.size.width - 0.5)*1000*46/44).rounded())
-                        })}).accessibilityLabel("Timing offset, \(Int(m.offset)) milliseconds")
-                    step(1)
-                }
-                HStack{
-                    Text("Delay Bluetooth")
-                    Spacer()
-                    Text("Delay Mac")
-                }.font(.system(size:12)).foregroundStyle(muted)
-            }.disabled(m.busy || m.selected.isEmpty)
-            VStack(alignment:.leading,spacing:9) {
-                Toggle("Auto-sync " + m.targetLabel,isOn:Binding(get:{m.pinned},set:{m.setAutomatic($0)}))
-                    .disabled(m.busy || (m.selected.isEmpty && !m.pinned))
-                if m.pinned {
-                    Toggle("Check with tones on reconnect",isOn:Binding(get:{m.verify},set:{m.setVerify($0)}))
-                        .disabled(m.busy)
-                }
-                Toggle("Open at login",isOn:Binding(get:{m.login},set:{m.setLogin($0)}))
-                if !m.loginIssue.isEmpty {
-                    Button(m.loginIssue){SMAppService.openSystemSettingsLoginItems()}
-                        .foregroundStyle(.orange).buttonStyle(.plain)
-                }
-            }.toggleStyle(.switch).controlSize(.small).tint(mint).font(.system(size:13))
-            Divider()
-            VStack(alignment:.leading,spacing:11){
-                if m.countdown>0 {
-                    HStack {
-                        Text("12 tones in \(m.countdown)s · Mac microphone")
-                        Spacer()
-                        Button("Skip test"){m.skipCheck()}.foregroundStyle(mint).buttonStyle(.plain)
-                    }
-                } else if !m.error.isEmpty {
-                    Text(m.error).foregroundStyle(Color.orange)
-                } else if m.selected.isEmpty {
-                    Text(m.pinned ? "Waiting for " + m.autoName + " to reconnect." : "Connect a stereo Bluetooth speaker in System Settings to begin.")
-                } else if !m.mix.canMeasure {
-                    Text("Both speakers and the master volume must be audible to measure timing.").foregroundStyle(Color.orange)
-                } else if m.busy && m.stage >= 3 && m.stage <= 4 {
-                    Text("Keep the room quiet and both speakers still. Pairtone is listening for the test tones.")
-                } else if !m.result.isEmpty {
-                    Label(m.result,systemImage:"checkmark.circle.fill").foregroundStyle(mint)
-                } else {
-                    Text("Pause media before measuring. The Mac microphone listens for 12 tones over 13 seconds.")
-                }
-                Button {
-                    if m.busy {m.cancel()} else {m.start(calibrate:true)}
-                } label:{
-                    HStack(spacing:8){
-                        if m.busy {ProgressView().controlSize(.small).colorScheme(.light)}
-                        else {Image(systemName:"waveform.badge.mic")}
-                        Text(m.title)
-                        if (m.stage == 3 || m.stage == 4) && !m.cancelling {Text("Cancel").font(.caption)}
-                    }.font(.system(size:14,weight:.semibold)).frame(maxWidth:.infinity,minHeight:43)
-                    .foregroundStyle(ink).background(mint,in:RoundedRectangle(cornerRadius:12))
-                }.buttonStyle(.plain).disabled(m.selected.isEmpty || !m.mix.canMeasure || (m.busy && m.stage != 3 && m.stage != 4) || m.cancelling)
-                if m.permission {
-                    Button("Open Privacy & Security") {
-                        NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension")!)
-                    }.foregroundStyle(mint).buttonStyle(.plain)
-                }
-                Text(m.stage == 3 || m.stage == 4 ? "The microphone turns off after the test. Audio stays on this Mac." : m.active && !m.busy ? (m.receiving ? "Routing system audio locally. Switch off to stop." : "Waiting for audio. If music is playing, check System Audio Recording access.") : "Switch on routing to hear these levels. Your Mac’s volume settings stay unchanged.")
-                    .font(.system(size:12)).foregroundStyle(muted)
-            }.foregroundStyle(muted).fixedSize(horizontal:false,vertical:true)
-            HStack{
-                Button("Sound settings"){
-                    NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.Sound-Settings.extension")!)
-                }
-                Spacer()
-                Button("Quit Pairtone"){NSApp.terminate(nil)}.keyboardShortcut("q")
-            }.buttonStyle(.plain).foregroundStyle(muted).font(.system(size:12))
-        }.padding(20).frame(width:390).background(ink).foregroundStyle(Color.white).preferredColorScheme(.dark)
-    }
+private final class GlassHost: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event:NSEvent?) -> Bool {true}
 }
+
 final class AppDelegate:NSObject,NSApplicationDelegate {
     let model = Model()
     var status:NSStatusItem!
@@ -484,20 +337,21 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
         status.button?.action = #selector(toggle)
         model.onChange = { [weak self] in self?.updateIcon() }
         updateIcon()
-        let host = NSHostingController(rootView:Content(m:model))
-        host.sizingOptions = [.preferredContentSize]
-        window = NSPanel(contentRect:NSRect(x:0,y:0,width:390,height:500),styleMask:[.titled,.closable,.fullSizeContentView],backing:.buffered,defer:false)
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
-        window.isMovableByWindowBackground = false
-        window.isReleasedWhenClosed = false
-        window.hidesOnDeactivate = false
-        window.isFloatingPanel = true
+        let host = GlassHost(rootView:Content(m:model,dismiss:{[weak self] in self?.window.orderOut(nil)}))
+        host.sizingOptions = [.intrinsicContentSize]
+        window = GlassPanel(contentRect:NSRect(x:0,y:0,width:392,height:600),
+                            styleMask:[.borderless],backing:.buffered,defer:false)
+        window.isOpaque=false
+        window.backgroundColor=NSColor.black.withAlphaComponent(0.02)
+        window.hasShadow=false
+        window.isReleasedWhenClosed=false
+        window.hidesOnDeactivate=false
+        window.isFloatingPanel=true
         window.level = .floating
-        window.title = "Pairtone"
-        for b in [NSWindow.ButtonType.closeButton,.zoomButton,.miniaturizeButton] {window.standardWindowButton(b)?.isHidden = b != .closeButton}
-        window.contentViewController = host
-        window.setContentSize(host.view.fittingSize)
+        window.title="Pairtone"
+        window.appearance=NSAppearance(named:.darkAqua)
+        window.contentView=host
+        window.setContentSize(host.fittingSize)
         model.showCountdown = { [weak self] in
             guard let self, !self.window.isVisible else{return}
             if self.model.receiving {return}
@@ -520,7 +374,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
                     if let due=self.dismissAt,now>due {self.window.orderOut(nil);self.transient=false}
                 }
             }
-            let size = host.view.fittingSize
+            let size = host.fittingSize
             if abs(self.window.frame.height-size.height)>1 {
                 var f=self.window.frame
                 f.origin.y+=f.height-size.height
@@ -538,7 +392,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
     func show(activate:Bool=true){
         if let button = status.button,let bar = button.window,let screen = bar.screen {
             let frame=screen.visibleFrame
-            window.setFrameTopLeftPoint(NSPoint(x:max(frame.minX+5,min(frame.maxX-397,bar.frame.midX-195)),y:frame.maxY-7))
+            window.setFrameTopLeftPoint(NSPoint(x:max(frame.minX+5,min(frame.maxX-399,bar.frame.midX-196)),y:frame.maxY-7))
         }else{window.center()}
         if activate {
             transient=false

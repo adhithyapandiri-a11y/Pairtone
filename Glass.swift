@@ -1,0 +1,380 @@
+import ServiceManagement
+import Cocoa
+import SwiftUI
+
+private let seafoam = Color(red:0.49,green:1,blue:0.86)
+private let sky = Color(red:0.58,green:0.85,blue:1)
+private let soft = Color.white.opacity(0.95)
+private let amber = Color(red:1,green:0.81,blue:0.51)
+
+/// Let the window server sample the real desktop behind each independent pane.
+/// The edge and darkening layers never participate in hit testing.
+private struct Pane: View {
+    var radius: CGFloat
+    @Environment(\.accessibilityReduceTransparency) private var solid
+    @Environment(\.colorSchemeContrast) private var contrast
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius:radius, style:.continuous)
+        let rim = AngularGradient(stops:[
+            .init(color:.white.opacity(0.18),location:0),
+            .init(color:.white.opacity(0.80),location:0.12),
+            .init(color:.white.opacity(0.19),location:0.26),
+            .init(color:.white.opacity(0.10),location:0.44),
+            .init(color:.white.opacity(0.94),location:0.61),
+            .init(color:.white.opacity(0.32),location:0.75),
+            .init(color:.white.opacity(0.07),location:0.89),
+            .init(color:.white.opacity(0.18),location:1)
+        ],center:.center)
+        ZStack {
+            if solid {
+                shape.fill(Color(red:0.12,green:0.14,blue:0.17))
+            } else {
+                if #available(macOS 26, *) {
+                    Color.clear.glassEffect(.clear, in:shape).opacity(0.72)
+                } else {
+                    shape.fill(.ultraThinMaterial)
+                }
+                shape.fill(Color.black.opacity(contrast == .increased ? 0.75 : 0.53))
+                shape.fill(LinearGradient(colors:[.white.opacity(0.06),.clear,.black.opacity(0.06)],
+                                          startPoint:.topLeading,endPoint:.bottomTrailing))
+            }
+            shape.strokeBorder(.black.opacity(0.38),lineWidth:1)
+            shape.inset(by:0.6).strokeBorder(rim,lineWidth:1.1)
+            shape.inset(by:2.6).strokeBorder(rim,lineWidth:2.1).blur(radius:1.65).opacity(0.54)
+        }
+        .accessibilityHidden(true).allowsHitTesting(false)
+    }
+}
+
+private extension View {
+    func pane(_ radius:CGFloat=28) -> some View {
+        background { Pane(radius:radius) }
+    }
+    @ViewBuilder func lens<S:InsettableShape>(_ shape:S, tint:Color = .white.opacity(0.09)) -> some View {
+        if #available(macOS 26, *) {
+            glassEffect(.regular.tint(tint).interactive(),in:shape)
+        } else {
+            background(tint,in:shape)
+                .overlay {shape.strokeBorder(.white.opacity(0.24)).allowsHitTesting(false)}
+        }
+    }
+}
+
+private struct Press: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var still
+    func makeBody(configuration:Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !still ? 0.95 : 1)
+            .opacity(configuration.isPressed ? 0.75:1)
+            .animation(still ? nil:.spring(duration:0.19,bounce:0.2),value:configuration.isPressed)
+    }
+}
+
+// Use the native slider for keyboard, VoiceOver and precise pointer tracking.
+// SwiftUI draws its track and thumb so the entire capsule remains interactive.
+private struct Track: NSViewRepresentable {
+    let label:String
+    let value:Double
+    let range:ClosedRange<Double>
+    let inset:CGFloat
+    let change:(Double)->Void
+    @Environment(\.isEnabled) private var enabled
+
+    final class Control: NSSlider {
+        var inset:CGFloat=0
+        var change:((Double)->Void)?
+        override var intrinsicContentSize:NSSize {NSSize(width:NSView.noIntrinsicMetric,height:NSView.noIntrinsicMetric)}
+        override func acceptsFirstMouse(for event:NSEvent?) -> Bool {true}
+        override func draw(_ dirtyRect:NSRect) {}
+        override var isOpaque:Bool {false}
+        override func mouseDown(with event:NSEvent) { track(event) }
+        override func mouseDragged(with event:NSEvent) { track(event) }
+        override func mouseUp(with event:NSEvent) { track(event) }
+        private func track(_ event:NSEvent){
+            guard isEnabled else{return}
+            let pos=convert(event.locationInWindow,from:nil).x
+            let fraction=min(1,max(0,(pos-inset)/max(1,bounds.width-inset*2)))
+            doubleValue=(minValue + fraction*(maxValue-minValue)).rounded()
+            changed()
+        }
+        override func keyDown(with event:NSEvent) {
+            guard isEnabled else{return}
+            switch event.keyCode {
+            case 123,125: doubleValue=max(minValue,doubleValue-1)
+            case 124,126: doubleValue=min(maxValue,doubleValue+1)
+            default: super.keyDown(with:event);return
+            }
+            changed()
+        }
+        @objc func changed(){change?(doubleValue)}
+    }
+    func makeNSView(context:Context)->Control {
+        let slider=Control()
+        slider.target=slider
+        slider.action = #selector(Control.changed)
+        slider.isContinuous=true
+        slider.setContentHuggingPriority(.defaultLow,for:.horizontal)
+        slider.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
+        return slider
+    }
+    func updateNSView(_ slider:Control,context:Context){
+        slider.minValue=range.lowerBound
+        slider.maxValue=range.upperBound
+        slider.doubleValue=value
+        slider.setAccessibilityLabel(label)
+        slider.change=change
+        slider.inset=inset
+        slider.isEnabled=enabled
+    }
+}
+
+private struct LevelBar: View {
+    let name:String
+    let percent:Int
+    let color:Color
+    let muted:Bool
+    let update:(Int)->Void
+    var body:some View {
+        GeometryReader { geo in
+            let width=geo.size.width
+            let span=max(1,width-16)
+            let x=CGFloat(percent)/100*span
+            let fill=muted ? Color.gray : color
+            ZStack(alignment:.leading) {
+                Capsule().fill(.black.opacity(0.33))
+                Capsule().fill(LinearGradient(colors:[fill.opacity(0.87),fill],
+                                              startPoint:.leading,endPoint:.trailing))
+                    .frame(width:x+16)
+                Capsule().strokeBorder(LinearGradient(colors:[.black.opacity(0.2),.white.opacity(0.35)],
+                                                       startPoint:.top,endPoint:.bottom),lineWidth:0.8)
+                Capsule().fill(.white)
+                    .overlay { Capsule().strokeBorder(.white.opacity(0.6)) }
+                    .frame(width:16,height:19)
+                    .shadow(color:.black.opacity(0.27),radius:2,y:1)
+                    .offset(x:x)
+            }.frame(height:13).frame(height:26)
+        }
+        .frame(height:26)
+        .overlay {
+            Track(label:name+" volume",value:Double(percent),range:0...100,inset:8){update(Int($0.rounded()))}
+        }
+    }
+}
+
+private struct AudioTile: View {
+    @ObservedObject var m:Model
+    let output:Fader
+    var isMac:Bool {output == .mac}
+    var name:String {isMac ? "MacBook Air Speakers" : m.name}
+    var accent:Color {isMac ? seafoam : sky}
+    var delay:Double {max(0,isMac ? m.offset : -m.offset)}
+    var body:some View {
+        let muted=m.mix.muted(output)
+        let action=(muted ? "Unmute " : "Mute ")+name
+        VStack(alignment:.leading,spacing:5) {
+            HStack {
+                Button {m.toggleMute(output)} label:{
+                    Image(systemName:muted ? "speaker.slash.fill" : isMac ? "laptopcomputer" : "hifispeaker.fill")
+                        .font(.system(size:20,weight:.medium))
+                        .foregroundStyle(muted ? amber : accent)
+                        .frame(width:39,height:39)
+                        .lens(Circle(),tint:(muted ? amber:accent).opacity(0.14))
+                        .contentShape(Circle())
+                }.buttonStyle(Press()).help(action).accessibilityLabel(action)
+                Spacer()
+                Text("\(m.mix.level(output))%")
+                    .font(.system(size:24,weight:.semibold,design:.rounded).monospacedDigit())
+                    .foregroundStyle(muted ? amber:.white)
+            }.padding(.bottom,3)
+            if !isMac && m.devices.count>1 {
+                Menu {
+                    ForEach(m.devices.indices,id:\.self){ i in
+                        Button(m.devices[i]["name"] ?? ""){m.choose(m.devices[i]["uid"] ?? "")}
+                    }
+                } label:{Text(name).lineLimit(1)}.disabled(m.active || m.busy)
+            } else {
+                Text(name).font(.system(size:14,weight:.semibold)).lineLimit(1).minimumScaleFactor(0.84).help(name)
+            }
+            Text(muted ? "Muted" : delay>0.049 ? String(format:"+%.1f ms",delay):"0 ms")
+                .font(.system(size:12,weight:.medium).monospacedDigit())
+                .foregroundStyle(muted ? amber:soft)
+            LevelBar(name:name,percent:m.mix.level(output),color:accent,muted:muted){m.setLevel(output,$0)}
+        }
+        .padding(.horizontal,17).padding(.top,15).padding(.bottom,11)
+        .frame(maxWidth:.infinity)
+        .pane().disabled(m.busy || m.selected.isEmpty)
+    }
+}
+
+private struct TimingScale:View {
+    @ObservedObject var m:Model
+    var body:some View {
+        Canvas { context,size in
+            let mid=size.width/2, pitch=(mid-4)/20
+            for i in -20...20 {
+                let x=mid+CGFloat(i)*pitch
+                let h:CGFloat=i==0 ? 22:i%5==0 ? 16:8
+                let lit=Double(i)*m.offset>0 && abs(Double(i))<=abs(m.offset)/25
+                context.fill(Path(roundedRect:CGRect(x:x-1,y:(size.height-h)/2,width:2,height:h),cornerRadius:1),
+                             with:.color(i==0 ? .white : lit ? seafoam:.white.opacity(0.45)))
+            }
+            let x=mid+m.offset/25*pitch
+            context.fill(Path(roundedRect:CGRect(x:x-2,y:1,width:4,height:size.height-2),cornerRadius:2),with:.color(seafoam))
+        }
+        .frame(height:28).contentShape(Rectangle())
+        .overlay {
+            Track(label:"Timing offset in milliseconds",value:m.offset,range:-500...500,inset:4){m.adjust($0)}
+        }
+    }
+}
+
+struct Content: View {
+    @ObservedObject var m:Model
+    var dismiss:()->Void = {}
+    var state:String {
+        guard m.active else{return "Off"}
+        if m.mix.gain(.mac)==0 && m.mix.gain(.bluetooth)==0 {return "Muted"}
+        return m.receiving ? "Playing":"On"
+    }
+    private var header:some View {
+        HStack(spacing:10){
+            Image(systemName:"waveform").font(.system(size:22,weight:.semibold)).foregroundStyle(seafoam)
+            Text("Pairtone").font(.system(size:22,weight:.bold,design:.rounded))
+            Spacer()
+            Text(state).font(.system(size:13,weight:.medium)).foregroundStyle(m.active ? seafoam:soft)
+                .help(m.active && !m.receiving ? "Waiting for playback. If sound is missing, check System Audio Recording access." : "Audio routing status")
+            Toggle("Route audio",isOn:Binding(get:{m.active},set:{if $0 {m.start(calibrate:false)} else {m.manualStop()}}))
+                .toggleStyle(.switch).labelsHidden().tint(seafoam).disabled(m.busy || m.selected.isEmpty)
+            Button(action:dismiss) {
+                Image(systemName:"xmark").font(.system(size:12,weight:.bold)).frame(width:29,height:29)
+                    .lens(Circle()).contentShape(Circle())
+            }.buttonStyle(Press()).help("Close panel").accessibilityLabel("Close panel").keyboardShortcut("w")
+        }.padding(.leading,20).padding(.trailing,14).frame(height:58).pane(29)
+    }
+    private var master:some View {
+        let muted=m.mix.muted(.master)
+        let action=muted ? "Unmute master":"Mute master"
+        return HStack(spacing:11){
+            Button {m.toggleMute(.master)} label:{
+                Image(systemName:muted ? "speaker.slash.fill":"speaker.wave.3.fill")
+                    .font(.system(size:16)).frame(width:28,height:32).foregroundStyle(muted ? amber:.white)
+                    .contentShape(Rectangle())
+            }.buttonStyle(Press()).help(action).accessibilityLabel(action)
+            Text("Master").fontWeight(.semibold)
+            LevelBar(name:"Master",percent:m.mix.level(.master),color:.white,muted:muted){m.setLevel(.master,$0)}
+            Text("\(m.mix.level(.master))%").font(.system(size:14,weight:.semibold,design:.rounded).monospacedDigit())
+                .frame(width:43,alignment:.trailing).foregroundStyle(muted ? amber:.white)
+        }.padding(.horizontal,18).frame(height:55).pane(28).disabled(m.busy || m.selected.isEmpty)
+    }
+    private func step(_ delta:Double)->some View {
+        let tip=delta>0 ? "Delay the Mac by 1 ms":"Delay Bluetooth by 1 ms"
+        return Button {m.adjust(m.offset.rounded()+delta)} label:{
+            Image(systemName:delta>0 ? "plus":"minus").font(.system(size:14,weight:.semibold))
+                .frame(width:32,height:32).lens(Circle()).contentShape(Circle())
+        }.buttonStyle(Press()).help(tip).accessibilityLabel(tip)
+    }
+    private var timing:some View {
+        VStack(spacing:8) {
+            HStack{
+                Label("Timing",systemImage:"waveform.path").font(.system(size:16,weight:.semibold))
+                Spacer()
+                Button("Reset"){m.adjust(0)}.buttonStyle(.plain).foregroundStyle(soft).disabled(m.offset==0)
+            }
+            HStack(spacing:13){step(-1); TimingScale(m:m); step(1)}
+            HStack {
+                Text("Delay Bluetooth")
+                Spacer()
+                Text("Delay Mac")
+            }.font(.system(size:12,weight:.medium)).foregroundStyle(soft)
+        }.disabled(m.busy || m.selected.isEmpty)
+    }
+    @ViewBuilder private var message:some View {
+        if m.countdown>0 {
+            HStack {
+                Text("12 tones in \(m.countdown)s · Mac microphone")
+                Spacer()
+                Button("Skip test"){m.skipCheck()}.buttonStyle(.plain).foregroundStyle(seafoam)
+            }
+        } else if !m.error.isEmpty {
+            Text(m.error).foregroundStyle(amber)
+        } else if m.selected.isEmpty {
+            Text(m.pinned ? "Waiting for " + m.autoName + " to reconnect." : "Connect a stereo Bluetooth speaker to begin.")
+        } else if !m.mix.canMeasure {
+            Text("Unmute both speakers and master volume to measure timing.").foregroundStyle(amber)
+        } else if m.stage==3 || m.stage==4 {
+            Text("Keep the room quiet. The microphone turns off after the last test tone.")
+        } else if m.stage==2 {
+            Text("If macOS asks, allow system audio recording so Pairtone can route playback.")
+        } else if !m.result.isEmpty {
+            Label(m.result,systemImage:"checkmark.circle.fill").foregroundStyle(seafoam)
+        } else {
+            Text("Pause playback first. The Mac microphone listens for 12 tones over 13 seconds.")
+        }
+    }
+    private var measure:some View {
+        VStack(spacing:10) {
+            timing
+            Divider().overlay(.white.opacity(0.15))
+            message.font(.system(size:12.5,weight:.medium)).foregroundStyle(soft)
+                .frame(maxWidth:.infinity,alignment:.leading).fixedSize(horizontal:false,vertical:true)
+            Button {
+                if m.busy {m.cancel()} else {m.start(calibrate:true)}
+            } label:{
+                HStack(spacing:8){
+                    if m.busy {ProgressView().controlSize(.small)}
+                    else {Image(systemName:"waveform.badge.mic")}
+                    Text(m.title)
+                    if (m.stage==3 || m.stage==4) && !m.cancelling {Text("Cancel").font(.caption)}
+                }.font(.system(size:14,weight:.semibold)).frame(maxWidth:.infinity,minHeight:40)
+                    .lens(Capsule(),tint:Color(red:0.04,green:0.55,blue:0.46).opacity(0.83))
+                    .contentShape(Capsule())
+            }.buttonStyle(Press()).disabled(m.selected.isEmpty || !m.mix.canMeasure || (m.busy && m.stage != 3 && m.stage != 4) || m.cancelling)
+            if m.permission {
+                Button("Open Privacy & Security"){
+                    NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension")!)
+                }.buttonStyle(.plain).foregroundStyle(seafoam)
+            }
+        }.padding(.horizontal,19).padding(.vertical,16).pane()
+    }
+    private func setting(_ title:String, _ symbol:String, _ binding:Binding<Bool>)->some View {
+        HStack {
+            Image(systemName:symbol).frame(width:20).foregroundStyle(soft)
+            Text(title).lineLimit(1)
+            Spacer()
+            Toggle(title,isOn:binding).labelsHidden().toggleStyle(.switch).controlSize(.small).tint(seafoam)
+        }
+    }
+    private var options:some View {
+        VStack(spacing:10) {
+            setting("Auto-sync "+m.targetLabel,"arrow.triangle.2.circlepath",Binding(get:{m.pinned},set:{m.setAutomatic($0)}))
+                .disabled(m.busy || (m.selected.isEmpty && !m.pinned))
+            if m.pinned {
+                setting("Check with tones on reconnect","waveform",Binding(get:{m.verify},set:{m.setVerify($0)})).disabled(m.busy)
+            }
+            setting("Open at login","power",Binding(get:{m.login},set:{m.setLogin($0)}))
+            if !m.loginIssue.isEmpty {
+                Button(m.loginIssue){SMAppService.openSystemSettingsLoginItems()}.foregroundStyle(amber).buttonStyle(.plain)
+            }
+            Divider().overlay(.white.opacity(0.15))
+            HStack{
+                Button {
+                    NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.Sound-Settings.extension")!)
+                } label:{Label("Sound settings",systemImage:"slider.horizontal.3")}
+                Spacer()
+                Button("Quit Pairtone"){NSApp.terminate(nil)}.keyboardShortcut("q")
+            }.buttonStyle(.plain).foregroundStyle(soft).font(.system(size:12,weight:.medium))
+        }.padding(.horizontal,19).padding(.vertical,15).pane()
+    }
+    var body:some View {
+        VStack(spacing:9){
+            header
+            master
+            HStack(spacing:9){AudioTile(m:m,output:.mac); AudioTile(m:m,output:.bluetooth)}
+            measure
+            options
+        }
+        .padding(3).frame(width:392)
+        .foregroundStyle(Color.white).font(.system(size:13,weight:.medium))
+        .environment(\.colorScheme,.dark)
+    }
+}
