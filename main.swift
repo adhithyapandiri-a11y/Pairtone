@@ -14,6 +14,26 @@ final class Model: ObservableObject {
     @Published var active = false
     @Published var stage = 0
     @Published var offset = 0.0
+    @Published private(set) var mix = Mix()
+    private var volumeKey:String { "mix." + selected }
+    private func applyMix(){
+        engine.setMacGain(mix.gain(.mac), bluetoothGain:mix.gain(.bluetooth))
+    }
+    private func updateMix(_ change:(inout Mix)->Void){
+        guard !busy && !selected.isEmpty else{return}
+        var next=mix
+        change(&next)
+        mix=next
+        applyMix()
+        prefs.set(next.saved,forKey:volumeKey)
+        if !mix.canMeasure {skipCheck()}
+    }
+    func setLevel(_ fader:Fader, _ level:Int){
+        updateMix {$0.set(fader,level)}
+    }
+    func toggleMute(_ fader:Fader){
+        updateMix {$0.toggle(fader)}
+    }
     @Published var error = ""
     @Published var result = ""
     @Published var receiving = false
@@ -33,7 +53,7 @@ final class Model: ObservableObject {
     var showCountdown: () -> Void = {}
     func configure() {
         let first = !prefs.bool(forKey:"configured.v2")
-        upgrading = first
+        upgrading = first || CommandLine.arguments.contains("--restore")
         verify = prefs.object(forKey:"autoCheck") as? Bool ?? true
         autoID = prefs.string(forKey:"autoSpeaker") ?? ""
         autoName = prefs.string(forKey:"autoName") ?? ""
@@ -161,6 +181,8 @@ final class Model: ObservableObject {
         selected = uid
         if !uid.isEmpty { prefs.set(uid,forKey:"speaker") }
         offset = prefs.double(forKey:key)
+        mix = Mix(saved:prefs.dictionary(forKey:volumeKey) as? [String:Int] ?? [:])
+        applyMix()
         result = ""
         error = ""
         permission = false
@@ -175,6 +197,7 @@ final class Model: ObservableObject {
     }
     func start(calibrate:Bool,automatic:Bool=false){
         guard !busy && !selected.isEmpty else{return}
+        if calibrate && !mix.canMeasure {return}
         if !automatic { policy.manual();countdown=0 }
         error = ""
         result = ""
@@ -221,7 +244,7 @@ final class Model: ObservableObject {
                 if !calibrate {
                     self.stage = 0
                     if automatic {
-                        self.policy.opened(now:self.clock,verify:self.verify)
+                        self.policy.opened(now:self.clock,verify:self.verify && self.mix.canMeasure)
                         self.result = self.saved ? "Saved timing applied for " + self.name + "." : "Connected to " + self.name + "."
                         if self.policy.checkAt != nil && !self.engine.hasAudio() {
                             self.countdown=6
@@ -312,6 +335,24 @@ struct Content: View {
             Text(ms > 0.049 ? String(format:"+%.1f ms",ms):"0 ms").monospacedDigit().foregroundStyle(muted)
         }.frame(height:27)
     }
+    func level(_ fader:Fader,_ title:String)->some View {
+        let volume=m.mix.level(fader)
+        let silenced=m.mix.muted(fader)
+        let icon = silenced ? "speaker.slash.fill" : volume==0 ? "speaker.fill" : volume<35 ? "speaker.wave.1.fill" : volume<70 ? "speaker.wave.2.fill" : "speaker.wave.3.fill"
+        let action = (silenced ? "Unmute " : "Mute ")+title
+        return HStack(spacing:8){
+            Button { m.toggleMute(fader) } label:{
+                Image(systemName:icon).frame(width:24,height:22).contentShape(Rectangle())
+                    .foregroundStyle(silenced ? Color.orange : mint)
+            }.buttonStyle(.plain).help(action).accessibilityLabel(action)
+            Slider(value:Binding(get:{Double(m.mix.level(fader))},set:{m.setLevel(fader,Int($0.rounded()))}),in:0...100) {
+                Text(title+" volume")
+            }.labelsHidden().controlSize(.small).tint(silenced ? muted : mint)
+                .accessibilityValue("\(volume) percent").help("Adjust "+title+" in Pairtone")
+            Text("\(volume)%").font(.system(size:12,weight:.medium).monospacedDigit())
+                .foregroundStyle(silenced ? Color.orange : muted).frame(width:38,alignment:.trailing)
+        }.disabled(m.busy || m.selected.isEmpty)
+    }
     func step(_ delta:Double)->some View {
         Button {m.adjust(m.offset.rounded()+delta)} label:{
             Image(systemName:delta > 0 ? "plus":"minus").font(.system(size:13,weight:.semibold))
@@ -319,24 +360,31 @@ struct Content: View {
         }.buttonStyle(.plain).help(delta > 0 ? "Delay the Mac by 1 ms":"Delay Bluetooth by 1 ms")
     }
     var body:some View {
-        VStack(alignment:.leading,spacing:13){
+        VStack(alignment:.leading,spacing:12){
             HStack(spacing:10){
                 Image(systemName:"waveform").font(.system(size:22,weight:.semibold)).foregroundStyle(mint)
                 Text("Pairtone").font(.system(size:22,weight:.semibold,design:.rounded))
                 Spacer()
-                Text(m.active ? (m.receiving ? "Playing":"On"):"Off").foregroundStyle(m.active ? mint:muted)
+                Text(m.active ? (m.mix.gain(.mac)==0 && m.mix.gain(.bluetooth)==0 ? "Muted" : m.receiving ? "Playing":"On"):"Off").foregroundStyle(m.active ? mint:muted)
                 Toggle("Route audio",isOn:Binding(get:{m.active},set:{ if $0 {m.start(calibrate:false)} else {m.manualStop()} }))
                     .toggleStyle(.switch).labelsHidden().tint(mint).disabled(m.busy || m.selected.isEmpty)
             }
-            VStack(spacing:11){
-                device("laptopcomputer","MacBook Air Speakers",max(0,m.offset))
+            VStack(spacing:7){
+                HStack {
+                    Text("Master volume").fontWeight(.semibold)
+                    Spacer()
+                    level(.master,"Master")
+                }
                 Divider()
+                device("laptopcomputer","MacBook Air Speakers",max(0,m.offset))
+                level(.mac,"MacBook speakers")
                 if m.devices.count > 1 {
                     Menu { ForEach(m.devices.indices,id:\.self){i in
                         Button(m.devices[i]["name"] ?? ""){m.choose(m.devices[i]["uid"] ?? "")}
                     }} label:{device("hifispeaker",m.name,max(0,-m.offset))}.disabled(m.active || m.busy)
                 } else {device("hifispeaker",m.name,max(0,-m.offset))}
-            }.padding(15).background(panel,in:RoundedRectangle(cornerRadius:15))
+                level(.bluetooth,m.name)
+            }.padding(.horizontal,15).padding(.vertical,12).background(panel,in:RoundedRectangle(cornerRadius:15))
             VStack(spacing:10){
                 HStack{
                     Text("Timing adjustment").fontWeight(.medium)
@@ -382,12 +430,14 @@ struct Content: View {
                     Text(m.error).foregroundStyle(Color.orange)
                 } else if m.selected.isEmpty {
                     Text(m.pinned ? "Waiting for " + m.autoName + " to reconnect." : "Connect a stereo Bluetooth speaker in System Settings to begin.")
+                } else if !m.mix.canMeasure {
+                    Text("Both speakers and the master volume must be audible to measure timing.").foregroundStyle(Color.orange)
                 } else if m.busy && m.stage >= 3 && m.stage <= 4 {
                     Text("Keep the room quiet and both speakers still. Pairtone is listening for the test tones.")
                 } else if !m.result.isEmpty {
                     Label(m.result,systemImage:"checkmark.circle.fill").foregroundStyle(mint)
                 } else {
-                    Text("Pause media and set both speakers to a comfortable volume. The Mac microphone listens for 12 short tones over about 13 seconds.")
+                    Text("Pause media before measuring. The Mac microphone listens for 12 tones over 13 seconds.")
                 }
                 Button {
                     if m.busy {m.cancel()} else {m.start(calibrate:true)}
@@ -399,13 +449,13 @@ struct Content: View {
                         if (m.stage == 3 || m.stage == 4) && !m.cancelling {Text("Cancel").font(.caption)}
                     }.font(.system(size:14,weight:.semibold)).frame(maxWidth:.infinity,minHeight:43)
                     .foregroundStyle(ink).background(mint,in:RoundedRectangle(cornerRadius:12))
-                }.buttonStyle(.plain).disabled(m.selected.isEmpty || (m.busy && m.stage != 3 && m.stage != 4) || m.cancelling)
+                }.buttonStyle(.plain).disabled(m.selected.isEmpty || !m.mix.canMeasure || (m.busy && m.stage != 3 && m.stage != 4) || m.cancelling)
                 if m.permission {
                     Button("Open Privacy & Security") {
                         NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension")!)
                     }.foregroundStyle(mint).buttonStyle(.plain)
                 }
-                Text(m.stage == 3 || m.stage == 4 ? "The microphone turns off after the test. Audio stays on this Mac." : m.active && !m.busy ? (m.receiving ? "Routing system audio locally. Switch off to stop." : "Waiting for audio. If music is playing, check System Audio Recording access.") : "Allow system audio for playback and microphone access for testing. Audio stays on this Mac.")
+                Text(m.stage == 3 || m.stage == 4 ? "The microphone turns off after the test. Audio stays on this Mac." : m.active && !m.busy ? (m.receiving ? "Routing system audio locally. Switch off to stop." : "Waiting for audio. If music is playing, check System Audio Recording access.") : "Switch on routing to hear these levels. Your Mac’s volume settings stay unchanged.")
                     .font(.system(size:12)).foregroundStyle(muted)
             }.foregroundStyle(muted).fixedSize(horizontal:false,vertical:true)
             HStack{
@@ -415,7 +465,7 @@ struct Content: View {
                 Spacer()
                 Button("Quit Pairtone"){NSApp.terminate(nil)}.keyboardShortcut("q")
             }.buttonStyle(.plain).foregroundStyle(muted).font(.system(size:12))
-        }.padding(22).frame(width:390).background(ink).foregroundStyle(Color.white).preferredColorScheme(.dark)
+        }.padding(20).frame(width:390).background(ink).foregroundStyle(Color.white).preferredColorScheme(.dark)
     }
 }
 final class AppDelegate:NSObject,NSApplicationDelegate {

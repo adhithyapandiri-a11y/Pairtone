@@ -5,6 +5,7 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSArray<NSDictionary<NSString *,NSString *> *> *)devices;
 - (NSString * _Nullable)start:(NSString *)uid;
 - (void)stop;
+- (void)setMacGain:(float)mac bluetoothGain:(float)bluetooth;
 - (void)setOffset:(double)ms;
 - (double)offset;
 - (BOOL)healthy;

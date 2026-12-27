@@ -2,6 +2,23 @@ import Foundation
 
 @main struct Tests {
     static func main(){
+        var mix=Mix()
+        precondition(mix.gain(.mac)==1 && mix.gain(.bluetooth)==1 && mix.canMeasure)
+        mix.set(.master,50)
+        mix.set(.mac,40)
+        mix.set(.bluetooth,120)
+        precondition(mix.gain(.mac)==0.2 && mix.gain(.bluetooth)==0.5)
+        mix.toggle(.mac)
+        precondition(mix.gain(.mac)==0 && mix.gain(.bluetooth)==0.5 && !mix.canMeasure)
+        mix=Mix(saved:mix.saved)
+        mix.toggle(.mac)
+        precondition(mix.gain(.mac)==0.2 && mix.canMeasure)
+        mix.toggle(.master)
+        precondition(mix.gain(.mac)==0 && mix.gain(.bluetooth)==0)
+        mix.toggle(.master)
+        mix.set(.bluetooth,-1)
+        precondition(!mix.canMeasure && mix.gain(.bluetooth)==0 && mix.gain(.mac)==0.2)
+        print("PASS: master and independent levels, persistence, mute restoration and bounds.")
         var s = AutoSync()
         func tick(_ n:Double, _ present:Bool=true, _ active:Bool=false, _ audio:Bool=false, _ verify:Bool=true, _ upgrading:Bool=false)->AutoSync.Action {
             s.tick(now:n,present:present,active:active,audio:audio,verify:verify,upgrading:upgrading)

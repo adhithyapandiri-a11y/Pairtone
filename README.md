@@ -22,6 +22,14 @@ The build script runs the tests and signs the local app with an ad hoc signature
 3. Keep the room quiet for about 13 seconds. Six chirps measure the gap and six more check the correction. Pairtone saves a new delay only when the second pass measures a gap of 6 ms or less at the Mac microphone.
 4. Resume playback. If you hear a slight echo from your seat, use the **−** and **+** buttons to adjust the delay in 1 ms steps. Move right if the Mac plays first and left if Bluetooth plays first.
 
+## Adjust volume
+
+Use **Master volume** to change both outputs together. The sliders under the speaker names let you balance the Mac and Bluetooth speaker independently. Click the speaker icon beside any slider to mute or unmute it without losing its level. Pairtone remembers the levels and mute states for each Bluetooth speaker.
+
+The controls apply while Pairtone is routing audio. At 100%, Pairtone passes the signal through at its existing level. A master level of 50% and a speaker level of 50% give that speaker 25% of the original signal amplitude. Volume changes leave your hardware levels and timing correction alone. If you turn routing off, regular macOS audio resumes at its own volume, even if Pairtone was muted.
+
+Calibration tones follow the same volume settings. Keep all three levels audible for calibration. Pairtone skips automatic measurement if any level is zero or muted.
+
 ## Reconnect automatically
 
 Enable **Auto-sync** for your speaker. Pairtone waits for the stereo output to become available and restores the saved delay. When the speaker disconnects, Pairtone stops routing. Switching off playback pauses automatic starts until the next connection.
@@ -33,7 +41,7 @@ Enable **Auto-sync** for your speaker. Pairtone waits for the stereo output to b
 
 Pairtone creates a private, four-channel Core Audio aggregate device with drift compensation. A stereo process tap captures system audio and excludes Pairtone itself. A delay line holds back one pair of output channels by up to 500 ms. The existing default output and Audio MIDI configuration are left in place.
 
-During calibration, a matched filter compares the microphone signal with alternating rising and falling sweeps. The app looks for consistent arrival times across multiple pairs. Audio is processed locally in memory. Pairtone stores speaker identifiers, delays and settings in macOS preferences. It does not save audio recordings or transmit them over the network.
+During calibration, a matched filter compares the microphone signal with alternating rising and falling sweeps. The app looks for consistent arrival times across multiple pairs. Audio is processed locally in memory. Pairtone stores speaker identifiers, delays, volume levels and mute settings in macOS preferences. It does not save audio recordings or transmit them over the network.
 
 ## Limitations
 
@@ -44,4 +52,4 @@ During calibration, a matched filter compares the microphone signal with alterna
 
 ## Tests
 
-The build runs `AutoTests.swift` for reconnect behavior and `Tests.mm` for stereo routing and simulated acoustic measurements. These cover positive and negative delays, reflections, noise, unequal speaker levels, silence and missing output. A physical microphone test is still needed to check your own setup.
+The build runs `AutoTests.swift` for mixer settings and reconnect behavior and `Tests.mm` for stereo routing and simulated acoustic measurements. These cover positive and negative delays, reflections, noise, unequal speaker levels, volume ramps, mute, silence and missing output. A physical microphone test is still needed to check your own setup.

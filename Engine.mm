@@ -109,7 +109,29 @@ static int mapChannels(const AudioBufferList* list,Lane* lanes,int capacity,int&
     }
     return n;
 }
+// Only the audio callback writes current/step. The UI publishes targets
+// between buffers. An 8 ms ramp avoids a discontinuity on volume or mute.
+struct VolumeRamp {
+    static_assert(std::atomic<float>::is_always_lock_free);
+    std::atomic<float> target{1.f};
+    float current=1.f, goal=1.f, step=0.f;
+    int remaining=0;
+    void prime(float value){target=goal=current=value;remaining=0;}
+    void update(int length){
+        float value=target.load(std::memory_order_relaxed);
+        if(value!=goal){
+            goal=value;
+            remaining=length;
+            step=(goal-current)/length;
+        }
+    }
+    float next(){
+        if(remaining>0)current=--remaining ? current+step : goal;
+        return current;
+    }
+};
 struct Player {
+    VolumeRamp volume[2];
     double rate;
     Probe probe;
     pt::Delay delay;
@@ -129,6 +151,7 @@ struct Player {
         int asked=request.load();
         if(!test && serial==asked)frame=frames(seconds,rate);
         if(serial!=asked){frame=0;serial=asked;testDelay=desired.load();}
+        for(auto& fader:volume)fader.update(std::max(1,frames(0.008,rate)));
         delay.aim(desired.load());
         float peak=0;
         for(int i=0;i<n;i++){
@@ -139,8 +162,11 @@ struct Player {
             gain=test?0:std::min(1.f,gain+0.001f);
             for(int s=0;s<2;s++){
                 float tone=test && serial && frame<frames(seconds,rate)?probe.at(frame,s,testDelay):0;
-                for(int c=0;c<2;c++)
-                    dest[2*s+c][i]=test?tone:std::clamp(gain*delay.read(c,s),-1.f,1.f);
+                float level=volume[s].next();
+                for(int c=0;c<2;c++) {
+                    float sample=test?tone:gain*delay.read(c,s);
+                    dest[2*s+c][i]=std::clamp(sample*level,-1.f,1.f);
+                }
             }
             delay.advance();
             if(test && serial && frame<frames(seconds,rate) && ++frame>=frames(seconds,rate))completed=serial;
@@ -192,7 +218,7 @@ struct Session {
         if(group)AudioHardwareDestroyAggregateDevice(group);
         if(tap)AudioHardwareDestroyProcessTap(tap);
     }
-    void start(NSString* name,double ms){
+    void start(NSString* name,double ms,float mac,float bluetooth){
         local=builtin(out);remote=lookup(name);
         if(!local || !remote || channels(local,out)!=2 || channels(remote,out)!=2)
             throw std::runtime_error("Connect a stereo Bluetooth speaker and unplug wired headphones.");
@@ -220,6 +246,8 @@ struct Session {
         player=std::make_unique<Player>(hz(group));
         set(ms);
         player->delay.reset(player->desired.load());
+        player->volume[0].prime(mac);
+        player->volume[1].prime(bluetooth);
         io.start(group,renderIO,player.get());
     }
     void set(double ms){player->desired=frames(std::clamp(ms,-500.,500.)/1000.,player->rate);}
@@ -279,6 +307,19 @@ struct Session {
     std::atomic<bool> _cancelled;
     std::unique_ptr<Session> _session;
     double _offset;
+    float _macGain, _bluetoothGain;
+}
+- (instancetype)init {
+    if((self=[super init])){_macGain=_bluetoothGain=1.f;}
+    return self;
+}
+- (void)setMacGain:(float)mac bluetoothGain:(float)bluetooth {
+    _macGain=std::clamp(mac,0.f,1.f);
+    _bluetoothGain=std::clamp(bluetooth,0.f,1.f);
+    if(_session){
+        _session->player->volume[0].target=_macGain;
+        _session->player->volume[1].target=_bluetoothGain;
+    }
 }
 + (BOOL)microphoneBusy{
     for(auto d:devices()) if(get<UInt32>(d,kAudioDevicePropertyTransportType)!=kAudioDeviceTransportTypeAggregate && channels(d,in)>0 && channels(d,out)==0 && get<UInt32>(d,kAudioDevicePropertyDeviceIsRunningSomewhere))return YES;
@@ -296,7 +337,7 @@ struct Session {
 - (NSString*)start:(NSString*)name{
     try{
         _session=std::make_unique<Session>(_cancelled);
-        _session->start(name,_offset);
+        _session->start(name,_offset,_macGain,_bluetoothGain);
         return nil;
     }catch(const std::exception& e){_session.reset();return [NSString stringWithUTF8String:e.what()];}
 }

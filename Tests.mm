@@ -68,5 +68,37 @@ int main(){
         }
         assert(!p.bad);
     }
+    // Verify the live callback with a constant stereo source, including
+    // independent mute, ramp duration and an impulse after the delay line.
+    p.delay.reset(0);p.desired=0;p.gain=1;
+    auto render=[&]{p.render(&input,reinterpret_cast<AudioBufferList*>(&dest));};
+    for(int i=0;i<1024;i++){src[2*i]=0.8f;src[2*i+1]=-0.4f;}
+    p.volume[0].target=0.25f;
+    p.volume[1].target=0.f;
+    render();
+    for(int i=0;i<1024;i++){
+        if(i>0)assert(left[2*i]<=left[2*i-2] && right[2*i]<=right[2*i-2]);
+        if(i>=frames(.008,44100)){
+            assert(left[2*i]==0.2f && left[2*i+1]==-0.1f);
+            assert(right[2*i]==0 && right[2*i+1]==0);
+        }
+    }
+    assert(left[0]>0.79 && right[0]>0.79);
+    p.volume[1].target=0.5f;
+    render();
+    assert(right[2046]==.4f && right[2047]==-.2f);
+    p.delay.reset(333);p.desired=333;
+    std::fill_n(src,2048,0.f);src[0]=0.8f;
+    render();
+    for(int i=0;i<1024;i++){
+        assert(left[2*i]==(i==333?.2f:0.f));
+        assert(right[2*i]==(i==0?.4f:0.f));
+    }
+    p.measuring=true;p.serial=p.request=1;
+    p.frame=frames(lead,44100)+100;
+    render();
+    for(int i=0;i<1024;i++)
+        assert(left[2*i]==.25f*p.probe.at(frames(lead,44100)+100+i,0,0));
+    puts("PASS: real-time volume ramps, mute, stereo levels, timing and calibration tones.");
     puts("PASS: 32 simulated measurements, missing speaker, silence and stereo delay in both directions.");
 }
