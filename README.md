@@ -1,8 +1,8 @@
-# Pairtone 2.1.0
+# Pairtone 2.1.1
 
-[Download Pairtone for Mac](https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest/download/Pairtone.zip) · [Release notes](https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest)
+[Download Pairtone.dmg](https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest/download/Pairtone.dmg) · [ZIP](https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest/download/Pairtone.zip) · [Release notes](https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest)
 
-**Update all Macs to 2.1 before pairing.** Earlier versions use a different pairing protocol. Install the same **Pairtone.app** on every Mac. The universal download works on Apple silicon and Intel Macs running macOS 14.2 or later. Unzip it, move Pairtone to Applications, then open it. Click the waveform in the menu bar to change modes.
+**Update all Macs to 2.1 before pairing.** Earlier versions use a different pairing protocol. Install the same **Pairtone.app** on every Mac. The universal download works on Apple silicon and Intel Macs running macOS 14.2 or later. Open the DMG, drag Pairtone to Applications, eject the disk image, then open Pairtone from Applications. Click the waveform in the menu bar to change modes.
 
 | Mode | What this Mac does |
 | --- | --- |
@@ -35,6 +35,8 @@ The group test starts only when you click **Measure all Macs** while sharing. Pa
 
 The check passes only when the measured spread across all Macs, including the sender, is 6 ms or less. Each Mac’s Δ value is its measured difference from the sender. If a Mac cannot be heard, disconnects, needs more than 150 ms of correction, or fails verification, Pairtone restores the previous group settings. Cancel also restores those settings.
 
+If Pairtone cannot hear the sender while Bluetooth is connected, pause playback, stop sharing, switch routing off, disconnect Bluetooth and retry with the built-in speakers. Check the built-in microphone input level and keep both Macs nearby.
+
 Corrections apply to the current pairing. Measure again after reconnecting or moving the speakers. You can still change each Mac’s timing in 1 ms steps. Decrease the delay if it sounds late or increase it if it sounds early. Network round trip and audible delay are different measurements. Results depend on the room and microphone position.
 
 **Stop sharing** ends network audio but keeps the local route and volume in place. Pause playback before switching routing off or quitting because macOS resumes at its own hardware volume. Pairing another Mac during a stream immediately includes it.
@@ -58,6 +60,17 @@ open ./Pairtone.app
 ```
 
 The build script runs the tests, combines the Intel and Apple silicon builds into one executable and signs the app with an ad hoc signature. Quit Pairtone before replacing a running build. macOS may request audio permissions again after a rebuild.
+
+### Package the app
+
+To create both downloads from one tested build on macOS, use a Python virtual environment with dmgbuild installed.
+
+```sh
+python3 -m venv .build/packaging
+source .build/packaging/bin/activate
+python -m pip install dmgbuild==2.0.0
+./package.sh .build/release
+```
 
 ## Measure a Bluetooth speaker
 
@@ -107,7 +120,7 @@ During calibration, a matched filter compares the microphone signal with alterna
 
 ### Network audio and privacy
 
-While **Start receiving** is active, Bonjour advertises the receiving Mac’s name on the local network. Pairtone uses a temporary four-digit code with the RustCrypto SPAKE2 library. The apps exchange pairing messages over TCP, derive separate send and receive keys with HKDF and use CryptoKit AES-GCM to authenticate and encrypt each record. Audio starts only after both sides have confirmed their keys. Codes stay in memory. Only give a code to someone you trust. The receiver accepts one sender at a time.
+Bonjour advertises the receiving Mac’s name on the local network while it waits for pairing. The listing closes after pairing. Pairtone uses a temporary four-digit code with the RustCrypto SPAKE2 library. The apps exchange pairing messages over TCP, derive separate send and receive keys with HKDF and use CryptoKit AES-GCM to authenticate and encrypt each record. Audio starts only after both sides have confirmed their keys. Codes stay in memory. Only give a code to someone you trust. The receiver accepts one sender at a time.
 
 Sharing sends all captured system playback, including alerts, calls and other private audio, to the paired receivers. The audio travels directly over the local network. The receiver needs neither microphone nor system capture access. Pairtone exchanges clock probes, filters high round trips and schedules time-stamped 16-bit stereo PCM against the receiving speaker’s hardware clock. The shared 240 ms buffer is added to local playback too. Each receiver can shift playback by ±150 ms. Late blocks expire. Clock probes continue during playback. The optional acoustic test corrects the remaining timing difference at the sender’s microphone.
 

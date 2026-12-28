@@ -61,11 +61,12 @@ private extension View {
 }
 
 private struct Press: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var still
     func makeBody(configuration:Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed && !still ? 0.95 : 1)
-            .opacity(configuration.isPressed ? 0.75:1)
+            .opacity(!enabled ? 0.42 : configuration.isPressed ? 0.75 : 1)
             .animation(still ? nil:.spring(duration:0.19,bounce:0.2),value:configuration.isPressed)
     }
 }
@@ -242,11 +243,11 @@ private struct RemoteTile:View {
                 Button {set{$0.muted.toggle()}} label:{
                     Image(systemName:room.muted ? "speaker.slash.fill":"laptopcomputer")
                         .foregroundStyle(room.muted ? amber:seafoam).font(.system(size:17))
-                }.buttonStyle(Press()).disabled(!room.ready).help("Toggle receiver mute")
+                }.buttonStyle(Press()).disabled(!room.ready).accessibilityLabel((room.muted ? "Unmute ":"Mute ")+room.name).help("Toggle receiver mute")
                 Text(room.name).lineLimit(1).fontWeight(.semibold)
                 Spacer()
                 Text(room.ready ? (room.muted ? "Muted":"\(room.level)%"):"Pairing…").foregroundStyle(seafoam)
-                Button {rooms.remove(room.id)} label:{Image(systemName:"xmark.circle")}.buttonStyle(.plain).help("Disconnect")
+                Button {rooms.remove(room.id)} label:{Image(systemName:"xmark.circle")}.buttonStyle(.plain).accessibilityLabel("Disconnect "+room.name).help("Disconnect")
             }
             if room.ready {
                 LevelBar(name:room.name,percent:room.level,color:seafoam,muted:room.muted){level in set{$0.level=level}}
@@ -269,10 +270,6 @@ private struct RemoteTile:View {
 private struct WiFiView:View {
     @ObservedObject var m:Model
     @ObservedObject var rooms:Rooms
-    private var choices:[Destination]{
-        rooms.found.filter{d in !rooms.members.contains{$0.name==d.name}}
-    }
-    private var selection:Destination? {choices.first{$0.name==rooms.target} ?? choices.first}
     var body:some View {
         VStack(spacing:9) {
             if rooms.members.count<4 && !m.checkingGroup {
@@ -282,9 +279,9 @@ private struct WiFiView:View {
                         Spacer()
                         Button {rooms.browse(false);rooms.browse(true)} label:{Image(systemName:"arrow.clockwise")}.buttonStyle(.plain).help("Search again")
                     }
-                    if let selected=selection {
+                    if let selected=rooms.selection {
                         Menu {
-                            ForEach(choices){item in Button(item.name){rooms.target=item.name;rooms.code=""}}
+                            ForEach(rooms.choices){item in Button(item.name){rooms.target=item.name;rooms.code=""}}
                         } label:{Text(selected.name).lineLimit(1)}
                         HStack {
                             TextField("4-digit code",text:$rooms.code)
@@ -292,7 +289,7 @@ private struct WiFiView:View {
                                 .textFieldStyle(.roundedBorder)
                                 .onChange(of:rooms.code){_,v in rooms.code=PairCode.clean(v)}
                             Button(rooms.live ? "Pair & share":"Pair"){
-                                rooms.pair(selected,PairCode.clean(rooms.code))
+                                rooms.pair(selected,rooms.code)
                                 rooms.code=""
                             }.disabled(!PairCode.valid(rooms.code)).buttonStyle(.borderedProminent).tint(.teal)
                         }
@@ -323,14 +320,16 @@ private struct WiFiView:View {
                         if m.checkingGroup {m.cancel()} else {m.measureGroup()}
                     } label:{
                         HStack(spacing:8){
-                            if m.checkingGroup {ProgressView().controlSize(.small)}
+                            if m.checkingGroup {ProgressView().controlSize(.small).accessibilityHidden(true)}
                             else{Image(systemName:"waveform.badge.mic")}
                             Text(m.groupTitle)
                             if m.checkingGroup && !m.cancelling {Text("Cancel").font(.caption)}
                         }.font(.system(size:14,weight:.semibold))
                             .frame(maxWidth:.infinity,minHeight:38)
                             .lens(Capsule(),tint:Color.teal.opacity(0.78)).contentShape(Capsule())
-                    }.buttonStyle(Press()).disabled(m.cancelling || (m.busy && !m.checkingGroup))
+                    }.buttonStyle(Press())
+                        .accessibilityLabel(m.checkingGroup && !m.cancelling ? "Cancel measurement":m.groupTitle)
+                        .disabled(m.cancelling || (m.busy && !m.checkingGroup))
                 }else{
                     Text("Shares all system audio, including calls and alerts. After sharing starts, pause playback to measure all Macs.")
                         .font(.system(size:12.5)).fixedSize(horizontal:false,vertical:true)
@@ -347,7 +346,7 @@ private struct WiFiView:View {
                         .font(.system(size:14,weight:.semibold)).frame(maxWidth:.infinity,minHeight:40)
                         .lens(Capsule(),tint:rooms.live ? Color.red.opacity(0.65):Color.teal.opacity(0.8))
                         .contentShape(Capsule())
-                }.buttonStyle(Press()).disabled(m.busy || (!rooms.live && !rooms.available))
+                }.buttonStyle(Press()).disabled(m.busy || (!rooms.live && !rooms.readyToShare))
                 }
                 if rooms.available && !m.checkingGroup {
                     Text(m.selected.isEmpty || m.localOnly ? "This Mac + paired Macs":"This Mac + "+m.name+" + paired Macs")
@@ -612,7 +611,7 @@ struct Content: View {
                 Text(rooms.live ? "Sending":"Send").tag(PanelMode.send)
                 Text("Receive").tag(PanelMode.receive)
             }.pickerStyle(.segmented).labelsHidden().disabled(m.busy || listener.active)
-                .frame(maxWidth:.infinity).padding(8).pane(21)
+                .frame(maxWidth:.infinity).padding(.horizontal,16).padding(.vertical,8).pane(21)
                 .help(listener.active ? "Stop receiving to change modes.":"Select how this Mac plays audio.")
             if m.mode == .receive {
                 ListenPanel(m:m,listener:listener,rooms:rooms)
@@ -632,7 +631,7 @@ struct Content: View {
                 }
             }
         }
-        .padding(3).frame(width:392)
+        .padding(3).frame(width:392).fixedSize(horizontal:false,vertical:true)
         .foregroundStyle(Color.white).font(.system(size:13,weight:.medium))
         .environment(\.colorScheme,.dark)
     }

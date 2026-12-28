@@ -119,7 +119,20 @@ final class TestSpeaker:Speaker {
         let group=Rooms()
         var first=Room(id:UUID(),name:"A",ready:true,trim:42)
         let second=Room(id:UUID(),name:"B",ready:true,trim:35)
+        precondition(!PairCode.valid(PairCode.clean("12345")))
+        let a=Destination(name:"A",address:.hostPort(host:"localhost",port:1234))
+        let b=Destination(name:"B",address:.hostPort(host:"localhost",port:1235))
+        group.found=[b]
+        group.code="0123"
+        group.found=[a,b]
+        precondition(group.selection?.name=="B" && group.code=="0123")
+        group.found=[a]
+        precondition(group.selection?.name=="A" && group.code.isEmpty)
+        group.members=[first,Room(id:UUID(),name:"pending")]
+        precondition(group.available && !group.readyToShare)
         group.members=[first,second]
+        precondition(group.readyToShare)
+        print("PASS: discovery changes, code length and pending group guard.")
         group.share(PTFeed(),Mix())
         group.beginCheck()
         precondition(group.members.map{$0.trim}==[0,0])

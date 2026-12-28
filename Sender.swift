@@ -117,7 +117,13 @@ struct Destination:Identifiable {
 final class Rooms: ObservableObject {
     @Published var target=""
     @Published var code=""
-    @Published var found:[Destination]=[]
+    @Published var found:[Destination]=[] {
+        didSet {
+            if selection?.name != target {code="";target=selection?.name ?? ""}
+        }
+    }
+    var choices:[Destination] {found.filter{d in !members.contains{$0.name==d.name}}}
+    var selection:Destination? {choices.first{$0.name==target} ?? choices.first}
     @Published var members:[Room]=[]
     @Published var notice=""
     @Published var searching=false
@@ -160,6 +166,7 @@ final class Rooms: ObservableObject {
         before=[]
         transport.async{[hub] in hub.setSlots([])}
     }
+    var readyToShare:Bool {!members.isEmpty && members.allSatisfy{$0.ready}}
     var available:Bool {members.contains{$0.ready}}
     init(){
         hub.joined={ [weak self] id in
@@ -215,6 +222,8 @@ final class Rooms: ObservableObject {
         guard !groupActive,PairCode.valid(code),members.count<4,!members.contains(where:{$0.name==target.name}) else{return}
         let room=Room(id:UUID(),name:target.name)
         members.append(room)
+        self.target=selection?.name ?? ""
+        self.code=""
         notice=""
         transport.async { [hub] in
             hub.add(room,NWConnection(to:target.address,using:parameters()),code:code)

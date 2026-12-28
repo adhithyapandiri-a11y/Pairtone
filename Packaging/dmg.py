@@ -1,0 +1,14 @@
+app = defines["app"]
+files = [app]
+symlinks = {"Applications": "/Applications"}
+icon = app + "/Contents/Resources/Pairtone.icns"
+icon_locations = {"Pairtone.app": (152, 188), "Applications": (448, 188)}
+window_rect = ((220, 180), (600, 330))
+icon_size = 104
+text_size = 14
+background = defines["background"]
+default_view = "icon-view"
+include_icon_view_settings = True
+include_list_view_settings = False
+format = "UDZO"
+filesystem = "HFS+"

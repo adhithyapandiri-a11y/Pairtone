@@ -14,7 +14,7 @@ func nowSeconds()->Double {Double(mach_absolute_time())*scale}
 enum PairCode {
     static func random()->String {String(format:"%04d",Int.random(in:0...9999))}
     static func clean(_ text:String)->String {
-        String(text.filter{$0.isASCII && $0.isNumber}.prefix(4))
+        String(text.filter{$0.isASCII && $0.isNumber})
     }
     static func valid(_ text:String)->Bool {text.count==4 && text==clean(text)}
 }

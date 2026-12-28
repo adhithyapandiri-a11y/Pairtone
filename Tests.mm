@@ -10,7 +10,7 @@ int main(){
         const double correction=peers%2 ? 0:.184;
         const double lag=relay::leadTime+correction;
         std::vector<double> gaps={.0215,-.0373,.1281,-.1424};
-        auto simulate=[&](int missing,bool verify){
+        auto simulate=[&](int missing,bool verify,double common=.044){
             auto player=std::make_unique<Player>(rate);
             auto net=std::make_unique<relay::Feed>();
             net->enable(true);net->silent=false;
@@ -24,7 +24,7 @@ int main(){
             struct Outputs {UInt32 count; AudioBuffer buf[2];} dest={2,{{2,sizeof(laptop),laptop},{2,sizeof(bluetooth),bluetooth}}};
             Samples recording(frames(pt::group::length(peers,lag),mic));
             auto add=[&](double t,float sample){
-                int j=frames(.044+t,mic);
+                int j=frames(common+t,mic);
                 if(j>=0 && j+600<int(recording.size())){
                     recording[j]+=sample;
                     recording[j+600]+=sample*.24;
@@ -54,6 +54,8 @@ int main(){
         };
         auto first=simulate(-1,false);
         auto check=simulate(-1,true);
+        auto delayed=simulate(-1,false,.298);
+        for(int i=0;i<peers;i++)assert(std::abs(delayed[i]-first[i])<.15);
         for(int i=0;i<peers;i++){
             assert(std::abs(first[i]-gaps[i]*1000)<.15);
             assert(std::abs(check[i])<.65);
@@ -62,7 +64,32 @@ int main(){
         try{simulate(peers,false);}catch(const std::runtime_error&){rejected=true;}
         assert(rejected);
     }
-    puts("PASS: acoustic group simulation for 1–4 peers, local reference, Bluetooth isolation, missing Mac and second pass.");
+    puts("PASS: acoustic group simulation for 1–4 peers, local reference, 298 ms shared latency, Bluetooth isolation, missing Mac and second pass.");
+
+    // A faint remote sweep masked by room noise should still be measurable.
+    // Silence, noise alone and a missing sender must never yield a correction.
+    for(int missing:{0,1,2}){
+        int rate=48000;
+        double lag=relay::leadTime;
+        Samples mic(frames(pt::group::length(1,lag),rate));
+        std::mt19937 rng(837);
+        std::normal_distribution<float> noise(0,.003);
+        for(auto& v:mic)v=noise(rng);
+        for(int i=0;i<6;i++){
+            bool remote=i%2;
+            if((missing==1 && remote) || (missing==2 && !remote))continue;
+            auto ref=sweep(rate,remote);
+            int pos=frames(pt::group::start+lag+i*pt::group::slot+(remote?.017:.012),rate);
+            for(size_t j=0;j<ref.size();j++)mic[pos+j]+=ref[j]*(remote?.0062f:.3f);
+        }
+        try{
+            auto gaps=pt::group::analyzeGroup(mic,rate,1,lag);
+            assert(!missing && std::abs(gaps[0]-5)<.25);
+        }catch(const std::runtime_error& e){
+            assert(missing && std::string(e.what()).find(missing==1?"receiving Mac":"this Mac")!=std::string::npos);
+        }
+    }
+    puts("PASS: quiet receiver in room noise, missing receiver and missing reference.");
 
     for(int sr:{44100,48000}){
         for(double ms:{-334.,-128.,0.,3.2,108.,225.4,382.,489.}){

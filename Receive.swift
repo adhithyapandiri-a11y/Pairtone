@@ -77,6 +77,10 @@ final class Receiver {
         peer.opened={ [weak self] in
             guard let self else{return}
             self.paired=true
+            // The accepted connection is independent. Retire the one-use
+            // Bonjour listing before another sender can select this Mac.
+            self.listener?.cancel()
+            self.listener=nil
             self.expiry?.cancel()
             self.status(.pairing,"Measuring Wi-Fi timing…")
             let t=DispatchSource.makeTimerSource(queue:transport)
