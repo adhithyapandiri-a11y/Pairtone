@@ -38,11 +38,15 @@ Calibration tones follow the same volume settings. Keep all three levels audible
 
 ## Control master volume from the keyboard
 
-Turn on **Use volume keys for master** and start routing. Select **Enable direct keys** and allow Pairtone in **System Settings → Privacy & Security → Accessibility**. With permission, Volume Up and Volume Down adjust the master slider in five percentage point steps. If your keyboard uses standard function keys, hold Fn to send the volume key instead of F11 or F12. A small indicator shows the percentage when the Pairtone panel is closed.
+Turn on **Use volume and mute keys** and start routing. If **Enable direct keys** appears, click it and allow Pairtone in **System Settings → Privacy & Security → Accessibility**. If your keyboard uses standard function keys, hold Fn with F10, F11 or F12.
 
-Pairtone only requests system-defined media events for this feature. It leaves typing, modified media keys and the mute key alone. The shortcuts do not change the mute state, the two speaker sliders or timing. During calibration and when routing is off, the volume keys keep their normal macOS behavior.
+- **Mute** toggles both outputs together and remembers the master level. Holding Mute toggles once.
+- **Volume Up** raises the master by five percentage points and unmutes it.
+- **Volume Down** lowers the master by five percentage points and keeps it muted if already muted.
 
-If direct control is unavailable, use **Control–Option–↑** or **Control–Option–↓** while Pairtone is routing. These fallback shortcuts are released when direct control becomes available. Turn off **Use volume keys for master** to disable both methods.
+These controls preserve the individual speaker settings and timing. A small indicator shows the level or mute state when the panel is closed. Pairtone handles system-defined media events on a separate thread and checks for interruptions while routing. Typing and modified media keys pass through. During calibration and when routing is off, the keys keep their usual macOS behavior.
+
+If direct control is unavailable, use **Control–Option–↑**, **Control–Option–↓** and **Control–Option–M**. If another app has claimed the mute shortcut, the arrow shortcuts can still work. Pairtone releases the shortcuts when direct keys become available. Turn off **Use volume and mute keys** to disable both methods.
 
 ## Reconnect automatically
 

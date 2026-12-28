@@ -38,5 +38,15 @@ struct Mix: Equatable {
         if muted(.master) || muted(speaker) {return 0}
         return Float(level(.master)*level(speaker))/10_000
     }
+    mutating func handleMasterKey(_ key:VolumeKey) {
+        switch key {
+        case .mute: toggle(.master)
+        case .step(let delta):
+            // A downward adjustment should never break an intentional silence.
+            if delta>0 && muted(.master) {toggle(.master)}
+            set(.master,level(.master)+delta)
+        case .release: break
+        }
+    }
     var canMeasure: Bool { gain(.mac)>0 && gain(.bluetooth)>0 }
 }

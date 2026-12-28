@@ -351,11 +351,11 @@ struct Content: View {
             if m.pinned {
                 setting("Check with tones on reconnect","waveform",Binding(get:{m.verify},set:{m.setVerify($0)})).disabled(m.busy)
             }
-            setting("Use volume keys for master","keyboard",Binding(get:{m.useKeys},set:{m.useKeys=$0}))
-                .help("Control Pairtone with Volume Up and Down while routing is on.")
-            if m.keyMode == .fallback || m.keyMode == .conflict {
+            setting("Use volume and mute keys","keyboard",Binding(get:{m.useKeys},set:{m.useKeys=$0}))
+                .help("Adjust or mute master volume while Pairtone is routing.")
+            if m.keyMode == .fallback || m.keyMode == .arrowsOnly || m.keyMode == .conflict {
                 HStack {
-                    Text(m.keyMode == .fallback ? "Use ⌃⌥↑ / ⌃⌥↓ for now" : "Shortcut unavailable")
+                    Text(m.keyMode == .fallback ? "Use ⌃⌥↑ / ↓ / M for now" : m.keyMode == .arrowsOnly ? "Use ⌃⌥↑ / ↓ for now" : "Shortcut unavailable")
                     Spacer()
                     Button("Enable direct keys"){m.requestKeys()}.buttonStyle(.plain).foregroundStyle(seafoam)
                 }.font(.system(size:12,weight:.medium))
@@ -395,7 +395,7 @@ struct VolumeFeedback:View {
         HStack(spacing:10) {
             Image(systemName:muted || percent==0 ? "speaker.slash.fill" : percent<35 ? "speaker.wave.1.fill" : percent<70 ? "speaker.wave.2.fill":"speaker.wave.3.fill")
                 .frame(width:23)
-            Text("Pairtone").fontWeight(.semibold)
+            Text(muted ? "Muted" : "Pairtone").fontWeight(.semibold)
             ZStack(alignment:.leading){
                 Capsule().fill(.white.opacity(0.24))
                 Capsule().fill(muted ? amber:seafoam).frame(width:CGFloat(percent))

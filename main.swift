@@ -26,9 +26,9 @@ final class Model: ObservableObject {
         }
         syncKeys()
     }
-    func adjustMaster(_ step:Int){
+    func adjustMaster(_ key:VolumeKey){
         guard active && !busy && useKeys && !selected.isEmpty else{return}
-        setLevel(.master,mix.level(.master)+step)
+        updateMix {$0.handleMasterKey(key)}
         showLevel?(mix)
     }
     @Published var offset = 0.0
@@ -70,7 +70,7 @@ final class Model: ObservableObject {
     var targetLabel:String { selected.isEmpty ? (autoName.isEmpty ? "speaker" : autoName) : name }
     var showCountdown: () -> Void = {}
     func configure() {
-        keys.onStep = { [weak self] amount in self?.adjustMaster(amount) }
+        keys.onKey = { [weak self] key in self?.adjustMaster(key) }
         useKeys=prefs.object(forKey:"useVolumeKeys") as? Bool ?? true
         let first = !prefs.bool(forKey:"configured.v2")
         upgrading = first || CommandLine.arguments.contains("--restore")
@@ -397,7 +397,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
         if CommandLine.arguments.contains("--resume-audio") && !model.selected.isEmpty {
             model.start(calibrate:false)
         }
-        timer = Timer.scheduledTimer(withTimeInterval:0.7,repeats:true){[weak self] _ in
+        let refreshTimer = Timer(timeInterval:0.7,repeats:true){[weak self] _ in
             guard let self else{return}
             if self.model.active || self.window.isVisible || !self.model.autoID.isEmpty {self.model.refresh()}
             if self.model.active {self.model.syncKeys()}
@@ -417,6 +417,8 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
                 self.window.setFrame(f,display:true)
             }
         }
+        timer=refreshTimer
+        RunLoop.main.add(refreshTimer,forMode:.common)
     }
     func updateIcon(){
         status.button?.image = NSImage(systemSymbolName:model.active ? "waveform.circle.fill":"waveform",accessibilityDescription:"Pairtone")
