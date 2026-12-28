@@ -3,8 +3,8 @@ import AppKit
 // Finder displays the two image representations in points.
 let destination=URL(fileURLWithPath:CommandLine.arguments[1])
 for scale in [1,2] {
-    let size=NSSize(width:600,height:330)
-    let bitmap=NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:600*scale,pixelsHigh:330*scale,
+    let size=NSSize(width:600,height:464)
+    let bitmap=NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:600*scale,pixelsHigh:464*scale,
         bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,
         bytesPerRow:0,bitsPerPixel:0)!
     bitmap.size=size
@@ -21,17 +21,17 @@ for scale in [1,2] {
         let x=(size.width-text.size(withAttributes:attrs).width)*0.5
         text.draw(at:NSPoint(x:x,y:y),withAttributes:attrs)
     }
-    label("Pairtone",252,.systemFont(ofSize:32,weight:.bold),ink)
-    label("Drag Pairtone to Applications",221,.systemFont(ofSize:16,weight:.medium),ink)
+    label("Pairtone",386,.systemFont(ofSize:32,weight:.bold),ink)
+    label("Drag Pairtone to Applications",355,.systemFont(ofSize:16,weight:.medium),ink)
     let path=NSBezierPath()
     path.lineCapStyle = .round
     path.lineJoinStyle = .round
     path.lineWidth=4
-    path.move(to:NSPoint(x:268,y:142))
-    path.line(to:NSPoint(x:332,y:142))
-    path.move(to:NSPoint(x:319,y:155))
-    path.line(to:NSPoint(x:332,y:142))
-    path.line(to:NSPoint(x:319,y:129))
+    path.move(to:NSPoint(x:268,y:276))
+    path.line(to:NSPoint(x:332,y:276))
+    path.move(to:NSPoint(x:319,y:289))
+    path.line(to:NSPoint(x:332,y:276))
+    path.line(to:NSPoint(x:319,y:263))
     teal.setStroke()
     path.stroke()
     NSGraphicsContext.restoreGraphicsState()
