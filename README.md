@@ -1,4 +1,4 @@
-# Pairtone 2.0
+# Pairtone 2.0.1
 
 [Download Pairtone for Mac](https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest/download/Pairtone.zip) · [Release notes](https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest)
 
@@ -6,11 +6,17 @@ Install the same **Pairtone.app** on every Mac. The universal download works on 
 
 | Mode | What this Mac does |
 | --- | --- |
-| **Speakers** | Plays through its built-in speakers and a Bluetooth speaker with measured timing correction. |
+| **Speakers** | Plays through the built-in speakers alone or with a Bluetooth speaker using measured timing correction. |
 | **Send** | Shares system audio with up to four other Macs on the same network. Bluetooth is optional. |
 | **Receive** | Plays the incoming stream through its built-in speakers. |
 
 The download is ad hoc signed and has no Apple notarization. macOS may block downloaded apps. You can also [build from source](#build-and-run). If upgrading from the first beta, quit both older apps before opening this version. Pairtone uses the previous sender’s saved speaker settings.
+
+## Use the on/off switch
+
+In **Speakers** or **Send**, turn on the switch beside Pairtone to route sound. The Mac speakers work on their own, even with no other devices connected. **Start sharing** is a separate action. Turning on the switch alone never starts a network stream.
+
+When a Bluetooth speaker connects during Mac-only playback, pause playback and switch routing off. Pairtone selects the Bluetooth speaker while idle. Turn routing back on to play through both outputs. Pause before switching off because regular macOS volume may be louder.
 
 ## Play through another Mac
 

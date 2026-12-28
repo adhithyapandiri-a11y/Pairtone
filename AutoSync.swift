@@ -1,5 +1,17 @@
 import Foundation
 
+// The built-in speaker path is usable without Bluetooth or a Wi-Fi peer.
+// Change outputs only while idle so a reconnection cannot drop a live route.
+enum OutputChoice {
+    static let builtIn="pairtone.wifi" // Keep existing Mac-only mix preferences.
+    static func idle(devices:[String],current:String,pinned:String,last:String)->String {
+        for candidate in [current,pinned,last] where devices.contains(candidate) {
+            return candidate
+        }
+        return devices.first ?? builtIn
+    }
+}
+
 // A connection is handled once, after Core Audio has published stereo streams.
 // A manual stop suppresses automatic starts only until the next disconnection.
 struct AutoSync {

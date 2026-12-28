@@ -50,6 +50,16 @@ import Foundation
         mix.set(.bluetooth,-1)
         precondition(!mix.canMeasure && mix.gain(.bluetooth)==0 && mix.gain(.mac)==0.2)
         print("PASS: master and independent levels, persistence, mute restoration and bounds.")
+        let mac=OutputChoice.builtIn
+        for previous in ["",mac,"disconnected"] {
+            precondition(OutputChoice.idle(devices:[],current:previous,pinned:"bt",last:"bt")==mac)
+        }
+        let speakers=["first","saved","auto"]
+        precondition(OutputChoice.idle(devices:speakers,current:mac,pinned:"auto",last:"saved")=="auto")
+        precondition(OutputChoice.idle(devices:speakers,current:mac,pinned:"",last:"saved")=="saved")
+        precondition(OutputChoice.idle(devices:speakers,current:"first",pinned:"auto",last:"saved")=="first")
+        precondition(OutputChoice.idle(devices:speakers,current:mac,pinned:"",last:"")=="first")
+        print("PASS: Mac-only startup, stop and retry, Bluetooth disconnection and idle selection.")
         var s = AutoSync()
         func tick(_ n:Double, _ present:Bool=true, _ active:Bool=false, _ audio:Bool=false, _ verify:Bool=true, _ upgrading:Bool=false)->AutoSync.Action {
             s.tick(now:n,present:present,active:active,audio:audio,verify:verify,upgrading:upgrading)

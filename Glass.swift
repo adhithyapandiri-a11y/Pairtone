@@ -397,10 +397,12 @@ struct Content: View {
     @ObservedObject var listener:ReceiverModel
     var dismiss:()->Void = {}
     var state:String {
+        if m.stage==2 {return "Opening…"}
+        if m.stage==5 {return "Stopping…"}
         guard m.active else{return "Off"}
         if m.mix.muted(.master) || m.mix.level(.master)==0 {return "Muted"}
         if rooms.live {return "Sharing"}
-        if m.mix.gain(.mac)==0 && m.mix.gain(.bluetooth)==0 {return "Muted"}
+        if m.mix.gain(.mac)==0 && (m.localOnly || m.mix.gain(.bluetooth)==0) {return "Muted"}
         return m.hasPlayback ? "Playing":"On"
     }
     private var header:some View {
@@ -415,7 +417,7 @@ struct Content: View {
                 Text(state).font(.system(size:13,weight:.medium)).foregroundStyle(m.active ? seafoam:soft)
                     .help(m.active && !m.hasPlayback ? "Waiting for playback. If sound is missing, check System Audio Recording access." : "Audio routing status")
                 Toggle("Route audio",isOn:Binding(get:{m.active},set:{if $0 {m.start(calibrate:false)} else {m.manualStop()}}))
-                    .toggleStyle(.switch).labelsHidden().tint(seafoam).disabled(m.busy || m.selected.isEmpty)
+                    .toggleStyle(.switch).labelsHidden().tint(seafoam).disabled(m.busy)
             }
             Button(action:dismiss) {
                 Image(systemName:"xmark").font(.system(size:12,weight:.bold)).frame(width:29,height:29)
@@ -485,6 +487,31 @@ struct Content: View {
             Text("Pause playback first. The Mac microphone listens for 12 tones over 13 seconds.")
         }
     }
+    private var localStatus:some View {
+        VStack(alignment:.leading,spacing:9){
+            if m.busy {
+                HStack {ProgressView().controlSize(.small);Text(m.title)}
+                if m.stage==2 {Text("Allow system audio recording if macOS asks.")}
+            } else if !m.error.isEmpty {
+                Text(m.error).foregroundStyle(amber)
+                if m.permission {
+                    Button("Open Privacy & Security"){
+                        NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension")!)
+                    }.buttonStyle(.plain).foregroundStyle(seafoam)
+                }
+            } else if m.active && !m.devices.isEmpty {
+                Text("Pause playback and turn routing off to switch to the connected Bluetooth speaker.")
+            } else if m.active {
+                Label(rooms.live ? "Sharing with paired Macs" : "Routing to this Mac",systemImage:"speaker.wave.2")
+                    .foregroundStyle(seafoam)
+                Text("Pause playback before turning routing off. macOS will resume at its own volume.")
+            } else {
+                Text("Turn on the switch above to play through this Mac. Connect a Bluetooth speaker to use both outputs.")
+            }
+        }.font(.system(size:12.5,weight:.medium)).foregroundStyle(soft)
+            .frame(maxWidth:.infinity,alignment:.leading).fixedSize(horizontal:false,vertical:true)
+            .padding(16).pane()
+    }
     private var measure:some View {
         VStack(spacing:10) {
             timing
@@ -520,7 +547,7 @@ struct Content: View {
     }
     private var options:some View {
         VStack(spacing:10) {
-            if !m.localOnly {
+            if !m.localOnly || m.pinned {
             setting("Auto-sync "+m.targetLabel,"arrow.triangle.2.circlepath",Binding(get:{m.pinned},set:{m.setAutomatic($0)}))
                 .disabled(m.busy || (m.selected.isEmpty && !m.pinned))
             if m.pinned {
@@ -569,7 +596,7 @@ struct Content: View {
                 } else {
                     if m.localOnly {
                         AudioTile(m:m,output:.mac)
-                        Text("Pause audio and turn routing off above to switch to Bluetooth.").padding(16).pane()
+                        localStatus
                     }else{
                         HStack(spacing:9){AudioTile(m:m,output:.mac); AudioTile(m:m,output:.bluetooth)}
                         measure

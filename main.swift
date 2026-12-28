@@ -20,14 +20,12 @@ final class Model: ObservableObject {
         listener.start()
     }
     let rooms=Rooms()
-    private let macRoute="pairtone.wifi"
-    var localOnly:Bool {selected==macRoute}
+    var localOnly:Bool {selected==OutputChoice.builtIn}
     private var shareAfterOpen=false
     func startSharing(){
         guard mode == .send,!listener.active,rooms.available,!busy else{return}
         skipCheck()
         if active {rooms.share(engine.feed,mix);return}
-        if selected.isEmpty {choose(macRoute)}
         shareAfterOpen=true
         start(calibrate:false)
     }
@@ -100,8 +98,8 @@ final class Model: ObservableObject {
     private var policy = AutoSync()
     private var upgrading = false
     private var clock:Double { ProcessInfo.processInfo.systemUptime }
-    var pinned:Bool { !autoID.isEmpty && (selected.isEmpty || selected == autoID) }
-    var targetLabel:String { selected.isEmpty ? (autoName.isEmpty ? "speaker" : autoName) : name }
+    var pinned:Bool { !autoID.isEmpty && (localOnly || selected.isEmpty || selected == autoID) }
+    var targetLabel:String { (localOnly || selected.isEmpty) ? (autoName.isEmpty ? "speaker" : autoName) : name }
     var showCountdown: () -> Void = {}
     func configure() {
         listener.onChange={ [weak self] in self?.onChange() }
@@ -138,7 +136,7 @@ final class Model: ObservableObject {
         prefs.set(autoName,forKey:"autoName")
     }
     func setAutomatic(_ enabled:Bool){
-        guard !busy else{return}
+        guard !busy, !enabled || (!selected.isEmpty && !localOnly) else{return}
         skipCheck()
         autoID = enabled ? selected : ""
         autoName = enabled ? name : ""
@@ -211,10 +209,10 @@ final class Model: ObservableObject {
             }
             let audible=engine.hasAudio()
             if hasPlayback != audible {hasPlayback=audible}
-        } else if !found.contains(where:{$0["uid"] == selected}) {
-            let last = prefs.string(forKey:"speaker") ?? ""
-            let next = target ? autoID : (found.contains(where:{$0["uid"] == last}) ? last : found.first?["uid"] ?? "")
-            if selected != next { choose(next) }
+        } else {
+            let next=OutputChoice.idle(devices:found.compactMap{$0["uid"]},current:selected,
+                                       pinned:autoID,last:prefs.string(forKey:"speaker") ?? "")
+            if selected != next {choose(next)}
         }
         guard mode != .receive,!listener.active,target && (!active || selected == autoID) else{return}
         let action=policy.tick(now:now,present:true,active:active,audio:hasPlayback,verify:verify,upgrading:upgrading)
@@ -240,7 +238,7 @@ final class Model: ObservableObject {
         guard !active && !busy else{return}
         selected = uid
         if !uid.isEmpty && !localOnly { prefs.set(uid,forKey:"speaker") }
-        offset = prefs.double(forKey:key)
+        offset = localOnly ? 0 : prefs.double(forKey:key)
         mix = Mix(saved:prefs.dictionary(forKey:volumeKey) as? [String:Int] ?? [:])
         if localOnly && prefs.object(forKey:volumeKey)==nil {mix.set(.master,30)}
         applyMix()
@@ -249,7 +247,7 @@ final class Model: ObservableObject {
         permission = false
     }
     func adjust(_ ms:Double){
-        guard !busy && !selected.isEmpty else{return}
+        guard !busy,!localOnly,!selected.isEmpty else{return}
         skipCheck()
         offset = min(500,max(-500,ms))
         engine.setOffset(offset)
@@ -257,7 +255,8 @@ final class Model: ObservableObject {
         result = ""
     }
     func start(calibrate:Bool,automatic:Bool=false){
-        guard mode != .receive,!listener.active,!sleeping,!busy && !selected.isEmpty else{return}
+        guard mode != .receive,!listener.active,!sleeping,!busy else{return}
+        if selected.isEmpty {choose(OutputChoice.builtIn)}
         if calibrate && (localOnly || rooms.live || !mix.canMeasure) {return}
         if !automatic { policy.manual();countdown=0 }
         error = ""
@@ -292,7 +291,6 @@ final class Model: ObservableObject {
                 if let reason = self.engine.start(uid) {
                     DispatchQueue.main.async {
                         self.shareAfterOpen=false
-                        if self.localOnly {self.clearWiFiSelection()}
                         self.error = reason
                         self.permission = true
                         if automatic {self.policy.retry(now:self.clock)}
@@ -310,7 +308,7 @@ final class Model: ObservableObject {
                         self.shareAfterOpen=false
                         if self.rooms.available {self.rooms.share(self.engine.feed,self.mix)}
                         else {self.error="Receiver disconnected. Local audio is still on."}
-                    }else if self.localOnly {self.manualStop()}
+                    }
                     if automatic {
                         self.policy.opened(now:self.clock,verify:self.verify && self.mix.canMeasure)
                         self.result = self.saved ? "Saved timing applied for " + self.name + "." : "Connected to " + self.name + "."
@@ -348,9 +346,6 @@ final class Model: ObservableObject {
         cancelling = true
         engine.cancel()
     }
-    private func clearWiFiSelection(){
-        if localOnly {selected=""}
-    }
     func manualStop(){
         policy.manual()
         countdown=0
@@ -364,7 +359,6 @@ final class Model: ObservableObject {
             self.engine.stop()
             DispatchQueue.main.async {
                 self.active = false
-                self.clearWiFiSelection()
                 self.hasPlayback = false
                 self.error = reason
                 self.result = ""

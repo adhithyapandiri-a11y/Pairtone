@@ -170,7 +170,9 @@ struct Session {
     void start(NSString* name,double ms,float mac,float bluetooth,relay::Feed* feed){
         bool paired=[name length]>0;
         local=builtin(out);remote=paired?lookup(name):0;
-        if(!local || channels(local,out)!=2 || (paired && (!remote || channels(remote,out)!=2)))
+        if(!local || channels(local,out)!=2)
+            throw std::runtime_error("Built-in stereo speakers unavailable. Unplug wired headphones and try again.");
+        if(paired && (!remote || channels(remote,out)!=2))
             throw std::runtime_error("Connect a stereo Bluetooth speaker and unplug wired headphones.");
         if(channels(local,in)!=0 || (remote && channels(remote,in)!=0))
             throw std::runtime_error("This output also has an input stream. Select a stereo playback device.");
