@@ -294,7 +294,7 @@ private struct WiFiView:View {
                             }.disabled(PairCode.clean(rooms.code).count != 16).buttonStyle(.borderedProminent).tint(.teal)
                         }
                     } else {
-                        Text("Open Pairtone Receiver on another Mac on this Wi-Fi and click Start receiving.")
+                        Text("On the other Mac, open Pairtone on the same Wi-Fi and choose Receive → Start receiving.")
                             .fixedSize(horizontal:false,vertical:true).foregroundStyle(soft)
                     }
                     if !rooms.notice.isEmpty {Text(rooms.notice).foregroundStyle(amber).fixedSize(horizontal:false,vertical:true)}
@@ -332,26 +332,91 @@ private struct WiFiView:View {
     }
 }
 
+private struct ListenPanel:View {
+    @ObservedObject var m:Model
+    @ObservedObject var listener:ReceiverModel
+    @ObservedObject var rooms:Rooms
+
+    private var guidance:String {
+        if m.active {return "Pause playback, then turn off routing above before receiving audio."}
+        if !listener.active && !rooms.members.isEmpty {return "Starting reception will disconnect the Macs paired for sending."}
+        return listener.detail
+    }
+    private var note:String {
+        if listener.state == .ready {return "Only share this code with a Mac you trust."}
+        if listener.active {return "Pairtone keeps listening when you hide this panel."}
+        return "Set a comfortable speaker volume before connecting."
+    }
+    var body:some View {
+        VStack(spacing:9){
+            VStack(spacing:14){
+                Image(systemName:listener.state == .playing ? "waveform" : "hifispeaker.2.fill")
+                    .font(.system(size:30,weight:.medium)).foregroundStyle(seafoam)
+                    .frame(width:74,height:74).lens(Circle(),tint:seafoam.opacity(0.12))
+                    .accessibilityHidden(true)
+                VStack(spacing:5){
+                    Text(listener.name).font(.system(size:21,weight:.bold,design:.rounded))
+                        .lineLimit(1).minimumScaleFactor(0.75)
+                    Text(listener.active ? listener.state.rawValue:"Receive on this Mac")
+                        .foregroundStyle(listener.active ? seafoam:soft)
+                }
+                if listener.state == .ready {
+                    Text(PairCode.display(listener.code))
+                        .font(.system(size:21,weight:.semibold,design:.monospaced))
+                        .foregroundStyle(seafoam).lineLimit(1).minimumScaleFactor(0.8)
+                        .textSelection(.enabled).frame(maxWidth:.infinity,minHeight:49)
+                        .background(.black.opacity(0.24),in:RoundedRectangle(cornerRadius:15))
+                }
+                Text(guidance).multilineTextAlignment(.center).foregroundStyle(m.active ? amber:soft)
+                    .fixedSize(horizontal:false,vertical:true)
+                Button {
+                    if listener.active {listener.stop()} else {m.startListening()}
+                } label:{
+                    Label(listener.active ? "Stop receiving":"Start receiving",
+                          systemImage:listener.active ? "stop.fill":"antenna.radiowaves.left.and.right")
+                        .font(.system(size:14,weight:.semibold))
+                        .frame(maxWidth:.infinity,minHeight:42)
+                        .lens(Capsule(),tint:listener.active ? Color.red.opacity(0.65):Color.teal.opacity(0.8))
+                        .contentShape(Capsule())
+                }.buttonStyle(Press()).disabled(m.active || m.busy)
+                Text(note).font(.system(size:12)).foregroundStyle(soft)
+                    .multilineTextAlignment(.center).fixedSize(horizontal:false,vertical:true)
+            }.padding(20).frame(maxWidth:.infinity).pane()
+            HStack {
+                Label("Built-in speakers",systemImage:"speaker.wave.2")
+                Spacer()
+                Button("Quit Pairtone"){NSApp.terminate(nil)}.buttonStyle(.plain).keyboardShortcut("q")
+            }.padding(16).font(.system(size:12)).foregroundStyle(soft).pane(23)
+        }
+    }
+}
+
 struct Content: View {
     @ObservedObject var m:Model
     @ObservedObject var rooms:Rooms
+    @ObservedObject var listener:ReceiverModel
     var dismiss:()->Void = {}
     var state:String {
         guard m.active else{return "Off"}
         if m.mix.muted(.master) || m.mix.level(.master)==0 {return "Muted"}
         if rooms.live {return "Sharing"}
         if m.mix.gain(.mac)==0 && m.mix.gain(.bluetooth)==0 {return "Muted"}
-        return m.receiving ? "Playing":"On"
+        return m.hasPlayback ? "Playing":"On"
     }
     private var header:some View {
         HStack(spacing:10){
             Image(systemName:"waveform").font(.system(size:22,weight:.semibold)).foregroundStyle(seafoam)
             Text("Pairtone").font(.system(size:22,weight:.bold,design:.rounded))
             Spacer()
-            Text(state).font(.system(size:13,weight:.medium)).foregroundStyle(m.active ? seafoam:soft)
-                .help(m.active && !m.receiving ? "Waiting for playback. If sound is missing, check System Audio Recording access." : "Audio routing status")
-            Toggle("Route audio",isOn:Binding(get:{m.active},set:{if $0 {m.start(calibrate:false)} else {m.manualStop()}}))
-                .toggleStyle(.switch).labelsHidden().tint(seafoam).disabled(m.busy || m.selected.isEmpty)
+            if m.mode == .receive && !m.active {
+                Label("Receive",systemImage:"arrow.down.circle")
+                    .foregroundStyle(listener.active ? seafoam:soft)
+            } else {
+                Text(state).font(.system(size:13,weight:.medium)).foregroundStyle(m.active ? seafoam:soft)
+                    .help(m.active && !m.hasPlayback ? "Waiting for playback. If sound is missing, check System Audio Recording access." : "Audio routing status")
+                Toggle("Route audio",isOn:Binding(get:{m.active},set:{if $0 {m.start(calibrate:false)} else {m.manualStop()}}))
+                    .toggleStyle(.switch).labelsHidden().tint(seafoam).disabled(m.busy || m.selected.isEmpty)
+            }
             Button(action:dismiss) {
                 Image(systemName:"xmark").font(.system(size:12,weight:.bold)).frame(width:29,height:29)
                     .lens(Circle()).contentShape(Circle())
@@ -407,7 +472,7 @@ struct Content: View {
         } else if rooms.live {
             Text("Stop Wi-Fi sharing before measuring Bluetooth timing.")
         } else if m.selected.isEmpty {
-            Text(m.pinned ? "Waiting for " + m.autoName + " to reconnect." : "Connect a stereo Bluetooth speaker to begin.")
+            Text(m.pinned ? "Waiting for " + m.autoName + " to reconnect." : "Connect a Bluetooth speaker here, or choose Send or Receive to play audio across Macs.")
         } else if !m.mix.canMeasure {
             Text("Unmute both speakers and master volume to measure timing.").foregroundStyle(amber)
         } else if m.stage==3 || m.stage==4 {
@@ -488,23 +553,29 @@ struct Content: View {
     var body:some View {
         VStack(spacing:9){
             header
-            Picker("Outputs",selection:$rooms.wifi){
-                Text("Speakers").tag(false)
-                Text(rooms.live ? "Wi-Fi  •  Sharing" : "Wi-Fi Macs").tag(true)
-            }.pickerStyle(.segmented).labelsHidden().padding(8).pane(21)
-                .onChange(of:rooms.wifi){_,on in rooms.browse(on)}
-            master
-            if rooms.wifi {
-                WiFiView(m:m,rooms:rooms)
+            Picker("Pairtone mode",selection:Binding(get:{m.mode},set:{m.selectMode($0)})){
+                Text("Speakers").tag(PanelMode.speakers)
+                Text(rooms.live ? "Sending":"Send").tag(PanelMode.send)
+                Text("Receive").tag(PanelMode.receive)
+            }.pickerStyle(.segmented).labelsHidden().disabled(m.busy || listener.active)
+                .frame(maxWidth:.infinity).padding(8).pane(21)
+                .help(listener.active ? "Stop receiving to change modes.":"Select how this Mac plays audio.")
+            if m.mode == .receive {
+                ListenPanel(m:m,listener:listener,rooms:rooms)
             } else {
-                if m.localOnly {
-                    AudioTile(m:m,output:.mac)
-                    Text("Pause audio and turn routing off above to switch to Bluetooth.").padding(16).pane()
-                }else{
-                    HStack(spacing:9){AudioTile(m:m,output:.mac); AudioTile(m:m,output:.bluetooth)}
-                    measure
+                master
+                if m.mode == .send {
+                    WiFiView(m:m,rooms:rooms)
+                } else {
+                    if m.localOnly {
+                        AudioTile(m:m,output:.mac)
+                        Text("Pause audio and turn routing off above to switch to Bluetooth.").padding(16).pane()
+                    }else{
+                        HStack(spacing:9){AudioTile(m:m,output:.mac); AudioTile(m:m,output:.bluetooth)}
+                        measure
+                    }
+                    options
                 }
-                options
             }
         }
         .padding(3).frame(width:392)

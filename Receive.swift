@@ -1,5 +1,12 @@
 import Foundation
 import Network
+import Combine
+
+enum ListenState:String {
+    case offline="Offline", starting="Starting…", ready="Ready to pair", pairing="Pairing"
+    case paired="Paired", playing="Receiving", stopped="Stopped"
+    var active:Bool {self != .offline && self != .stopped}
+}
 
 protocol Speaker:AnyObject {
     func openSpeaker()->String?
@@ -25,7 +32,7 @@ final class Receiver {
     private var paired=false
     private var lastCheck=0.0
     private var lastProbe=0.0
-    var status:(String,String)->Void={_,_ in}
+    var status:(ListenState,String)->Void={_,_ in}
     var listening:(NWEndpoint.Port)->Void={_ in}
     init(_ output:Speaker=PTOutput()){speaker=output}
     func start(_ name:String,_ code:String,localTest:Bool=false) {
@@ -39,10 +46,12 @@ final class Receiver {
                 switch state {
                 case .ready:
                     if let port=server.port {self.listening(port)}
-                    self.status("Ready to pair","Enter this code in Pairtone on the sending Mac.")
-                case .failed,.waiting:
+                    self.status(.ready,"On the other Mac, choose Send and enter this code.")
+                case .waiting:
+                    self.status(.starting,"Waiting for Wi-Fi or Local Network access…")
+                case .failed:
                     self.stop()
-                    self.status("Stopped","Check Wi-Fi and Local Network access, then try again.")
+                    self.status(.stopped,"Check Wi-Fi and Local Network access, then try again.")
                 default:break
                 }
             }
@@ -51,14 +60,14 @@ final class Receiver {
                 self.accept(Link(socket))
             }
             server.start(queue:transport)
-        } catch {status("Stopped","Couldn’t start the receiver. Check Local Network access.")}
+        } catch {status(.stopped,"Couldn’t start the receiver. Check Local Network access.")}
     }
     private func accept(_ peer:Link){
         link=peer
         peer.opened={ [weak self] in
             guard let self else{return}
             self.paired=true
-            self.status("Pairing","Measuring Wi-Fi timing…")
+            self.status(.pairing,"Measuring Wi-Fi timing…")
             let t=DispatchSource.makeTimerSource(queue:transport)
             self.probe=t
             t.schedule(deadline:.now(),repeating:.milliseconds(100),leeway:.milliseconds(2))
@@ -71,9 +80,9 @@ final class Receiver {
             self.link=nil
             if self.paired {
                 self.stop()
-                self.status("Stopped",why+" Start again for a new code.")
+                self.status(.stopped,why+" Start again for a new code.")
             }else{
-                self.status("Ready to pair","Pairing failed. Check the code and try again.")
+                self.status(.ready,"Pairing failed. Check the code and try again.")
             }
         }
         peer.start()
@@ -90,7 +99,7 @@ final class Receiver {
             lastCheck=now
             if !speaker.running(){link?.end("Built-in speaker changed.");return}
             if now-lastAudio>3 {link?.end("Audio stalled.");return}
-            status("Receiving",String(format:"Built-in speakers  ·  %.1f ms network round trip",fit.roundTrip*1000))
+            status(.playing,String(format:"Built-in speakers  ·  %.1f ms network round trip",fit.roundTrip*1000))
         }
     }
     private func receive(_ kind:Kind,_ data:Data){
@@ -102,7 +111,7 @@ final class Receiver {
         case .paused:
             if playing {speaker.closeSpeaker()}
             playing=false
-            status("Paired","Waiting for the sending Mac to start sharing.")
+            status(.paired,"Waiting for the sending Mac to start sharing.")
         case .format where data.count==16 && fit.shift != nil:
             let gain=data.number()
             trim=data.number(1)
@@ -113,7 +122,7 @@ final class Receiver {
                 lastAudio=lastCheck
                 playing=true
                 failures=0
-                status("Receiving","Buffering stereo audio…")
+                status(.playing,"Buffering stereo audio…")
             }
             speaker.setGain(Float(gain))
         case .audio where playing && data.count>=20:
@@ -143,5 +152,62 @@ final class Receiver {
         paired=false
         lastProbe=0
         fit=ClockFit()
+    }
+}
+
+// The panel may be hidden while listening. Only Stop, sleep, disconnect
+// or quitting the app should release the speaker and invalidate the code.
+final class ReceiverModel:ObservableObject {
+    @Published private(set) var state=ListenState.offline
+    @Published private(set) var detail="Play audio from another Mac on this Mac’s built-in speakers."
+    @Published private(set) var code=""
+    let name:String = {
+        let host=Host.current().localizedName ?? "Mac"
+        var result=""
+        for character in host.prefix(30) {
+            if result.utf8.count+String(character).utf8.count>55 {break}
+            result.append(character)
+        }
+        return result.isEmpty ? "Pairtone Mac" : result
+    }()
+    private let receiver=Receiver()
+    private var activity:NSObjectProtocol?
+    var onChange:()->Void={}
+    var active:Bool {state.active}
+
+    func start(localTest:Bool=false){
+        guard !active else{return}
+        state = .starting
+        detail="Allow local network access if macOS asks."
+        code=PairCode.random()
+        activity=ProcessInfo.processInfo.beginActivity(options:.userInitiatedAllowingIdleSystemSleep,
+                                                        reason:"Receive stereo playback")
+        onChange()
+        transport.async{[weak self,receiver,name,code] in
+            receiver.status={ [weak self] state,detail in
+                DispatchQueue.main.async {
+                    // Ignore queued updates from a previous session after a restart.
+                    guard let self,self.active,self.code==code else{return}
+                    self.state=state
+                    self.detail=detail
+                    if !state.active {self.release()}
+                    self.onChange()
+                }
+            }
+            receiver.start(name,code,localTest:localTest)
+        }
+    }
+    private func release(){
+        if let activity {ProcessInfo.processInfo.endActivity(activity)}
+        activity=nil
+        code=""
+    }
+    func stop(){
+        guard active else{return}
+        transport.sync{[receiver] in receiver.stop();receiver.status={_,_ in}}
+        state = .stopped
+        detail="Start again to get a new pairing code."
+        release()
+        onChange()
     }
 }

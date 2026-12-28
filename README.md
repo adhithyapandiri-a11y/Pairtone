@@ -1,23 +1,33 @@
 # Pairtone 2.0
 
-Pairtone plays system audio on your Mac, an optional Bluetooth speaker and up to four paired Macs on your local network. The sender lives in the menu bar. **Pairtone Receiver** is a separate app for the other Macs. Both require macOS 14.2 or later.
+[Download Pairtone for Mac](https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest/download/Pairtone.zip) · [Release notes](https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest)
+
+Install the same **Pairtone.app** on every Mac. The universal download works on Apple silicon and Intel Macs running macOS 14.2 or later. Unzip it, move Pairtone to Applications, then open it. Click the waveform in the menu bar to change modes.
+
+| Mode | What this Mac does |
+| --- | --- |
+| **Speakers** | Plays through its built-in speakers and a Bluetooth speaker with measured timing correction. |
+| **Send** | Shares system audio with up to four other Macs on the same network. Bluetooth is optional. |
+| **Receive** | Plays the incoming stream through its built-in speakers. |
+
+The download is ad hoc signed and has no Apple notarization. macOS may block downloaded apps. You can also [build from source](#build-and-run). If upgrading from the first beta, quit both older apps before opening this version. Pairtone uses the previous sender’s saved speaker settings.
 
 ## Play through another Mac
 
 1. Connect the Macs to the same private Wi-Fi. Set a comfortable hardware volume on each. Pause playback while changing routes.
-2. On each listening Mac, open [Pairtone Receiver](https://github.com/adhithyapandiri-a11y/Pairtone/releases/tag/v2.0.0-beta.1) and click **Start receiving**. Allow local network access if asked. The receiver shows a temporary code. Keep that window open.
-3. On the sending Mac, click Pairtone’s waveform in the menu bar and choose **Wi-Fi Macs**. Allow local network access. Choose the receiver and enter its code, then click **Pair**. Pairing alone starts no audio when sharing is off.
+2. On each listening Mac, open Pairtone and choose **Receive → Start receiving**. Allow local network access if asked. A temporary pairing code appears. If local routing is on, pause playback and switch routing off first.
+3. On the Mac playing the audio, choose **Send**. Allow local network access. Select the other Mac, enter its code and click **Pair**. Pairing alone starts no audio when sharing is off.
 4. Check the listed outputs. If a stereo Bluetooth speaker is selected, Pairtone includes it and uses its saved timing. Disconnect Bluetooth before starting if you only want the Macs.
 5. Click **Start sharing**. Allow system audio recording on the sender if asked. Play something quietly. **Master** affects all outputs. Each receiver has a separate mute button, level and timing adjustment. The initial Mac-only master is 30% and each receiver starts at 70% of master. With Bluetooth, the existing saved mix applies.
 6. Listen from your usual seat. If a receiving Mac sounds late, decrease its timing. If it sounds early, increase it. Use the stepper for 1 ms changes. Click the timing value to reset it. The receiver shows the network round trip, which is different from audible speaker alignment.
 
-**Stop sharing** ends network audio but keeps the local route and volume in place. Pause playback before switching routing off or quitting because macOS resumes at its own hardware volume. Stop receiving or close the receiver window to end that pairing. After a disconnect, click **Start receiving** again for a new code. Pairing another Mac during a stream immediately includes it.
+**Stop sharing** ends network audio but keeps the local route and volume in place. Pause playback before switching routing off or quitting because macOS resumes at its own hardware volume. Pairing another Mac during a stream immediately includes it.
 
-The receiver ZIP is a universal build for Apple silicon and Intel. This beta is ad hoc signed and has no Apple notarization. macOS may block the download. You can build both apps from the source below. Live multi-Mac alignment still needs testing on physical machines.
+While receiving, the menu bar icon changes to a speaker. Hiding the panel keeps playback running. Choose **Stop receiving** to disconnect before switching modes. Sleep, quitting or losing the connection ends the pairing. Start receiving again for a fresh code. Returning to Speakers or Send restores normal Bluetooth auto-routing behavior.
 
 ### If a Mac does not appear
 
-Check **System Settings → Privacy & Security → Local Network** on both Macs. Allow incoming connections for the receiver if macOS asks. Use the refresh button in **Wi-Fi Macs**. Guest Wi-Fi that isolates devices can block discovery or playback. The receiver uses its built-in stereo speakers, so unplug headphones. If **Enable direct keys** appears on the sender after updating, recheck Accessibility access.
+Check **System Settings → Privacy & Security → Local Network** on both Macs. Allow incoming connections for the receiver if macOS asks. Use the refresh button in **Send**. Guest Wi-Fi that isolates devices can block discovery or playback. The receiver uses its built-in stereo speakers, so unplug headphones. If **Enable direct keys** appears on the sender after updating, recheck Accessibility access.
 
 ## Build and run
 
@@ -28,12 +38,9 @@ git clone https://github.com/adhithyapandiri-a11y/Pairtone.git
 cd Pairtone
 ./build.sh ./Pairtone.app
 open ./Pairtone.app
-
-# To build the separate receiver
-./receiver.sh "./Pairtone Receiver.app"
 ```
 
-The build script runs the tests and signs the local app with an ad hoc signature. Quit Pairtone before replacing a running build. macOS may request audio permissions again after a rebuild.
+The build script runs the tests, combines the Intel and Apple silicon builds into one executable and signs the app with an ad hoc signature. Quit Pairtone before replacing a running build. macOS may request audio permissions again after a rebuild.
 
 ## Measure a Bluetooth speaker
 
@@ -46,7 +53,7 @@ The build script runs the tests and signs the local app with an ad hoc signature
 
 Pairtone uses native Liquid Glass on macOS 26 and later. Each section shows the live background behind the panel. On older supported versions the panel uses translucent system material. For solid panels, enable Reduce Transparency in System Settings → Accessibility → Display.
 
-Drag the Pairtone name to move the panel. The × button or Command-W hides it while playback continues. Click the menu bar waveform to reopen it. The switch beside the name turns audio routing on and off.
+Drag the Pairtone name to move the panel. The × button or Command-W hides it while playback continues. Click the menu bar waveform to reopen it. In Speakers and Send, the switch beside the name turns audio routing on and off.
 
 ## Adjust volume
 
@@ -98,4 +105,4 @@ At 48 kHz, allow about 1.54 Mbit/s per receiving Mac before overhead. Wi-Fi dela
 
 ## Tests
 
-The build runs `AutoTests.swift` for volume key decoding, mixer settings and reconnect behavior and `Tests.mm` for stereo routing and simulated acoustic measurements. These cover positive and negative delays, reflections, noise, unequal speaker levels, volume ramps, mute, silence and missing output. The audio tests also simulate synchronized playback with differing sample rates, clock offsets and Bluetooth delays. `LinkTests.swift` runs the sender and receiver over encrypted loopback connections using a simulated speaker. It checks rejection of an incorrect code, clock estimation, frame delivery, mute, gain and stop. These tests do not prove acoustic alignment across real Macs.
+The build runs `AutoTests.swift` for volume key decoding, mixer settings and reconnect behavior and `Tests.mm` for stereo routing and simulated acoustic measurements. These cover positive and negative delays, reflections, noise, unequal speaker levels, volume ramps, mute, silence and missing output. The audio tests also simulate synchronized playback with differing sample rates, clock offsets and Bluetooth delays. `LinkTests.swift` runs the sender and receiver over encrypted loopback connections using a simulated speaker. It checks rejection of an incorrect code, clock estimation, frame delivery, mute, gain, stop and fresh pairing codes after restart. These tests do not prove acoustic alignment across real Macs.

@@ -109,7 +109,6 @@ struct Destination:Identifiable {
 }
 
 final class Rooms: ObservableObject {
-    @Published var wifi=false
     @Published var target=""
     @Published var code=""
     @Published var found:[Destination]=[]
@@ -131,7 +130,7 @@ final class Rooms: ObservableObject {
         }
         hub.left={ [weak self] id,why in
             DispatchQueue.main.async {
-                guard let self else{return}
+                guard let self,self.members.contains(where:{$0.id==id}) else{return}
                 self.members.removeAll{$0.id==id}
                 self.notice=why
                 if !self.available && self.live {self.empty()}
@@ -193,6 +192,10 @@ final class Rooms: ObservableObject {
     func finish(){
         browse(false)
         live=false
+        members=[]
+        notice=""
+        target=""
+        code=""
         transport.sync{[hub] in hub.finish()}
     }
 }

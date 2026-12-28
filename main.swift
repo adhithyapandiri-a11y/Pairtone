@@ -3,13 +3,28 @@ import SwiftUI
 import AVFoundation
 import ServiceManagement
 
+enum PanelMode {case speakers,send,receive}
+
 final class Model: ObservableObject {
+    let listener=ReceiverModel()
+    @Published private(set) var mode:PanelMode = .speakers
+    func selectMode(_ next:PanelMode){
+        guard next != mode,!listener.active,!busy else{return}
+        if next == .receive {skipCheck()}
+        mode=next
+        rooms.browse(next == .send)
+    }
+    func startListening(){
+        guard mode == .receive,!sleeping,!active,!busy,!rooms.live,!listener.active else{return}
+        rooms.finish()
+        listener.start()
+    }
     let rooms=Rooms()
     private let macRoute="pairtone.wifi"
     var localOnly:Bool {selected==macRoute}
     private var shareAfterOpen=false
     func startSharing(){
-        guard rooms.available,!busy else{return}
+        guard mode == .send,!listener.active,rooms.available,!busy else{return}
         skipCheck()
         if active {rooms.share(engine.feed,mix);return}
         if selected.isEmpty {choose(macRoute)}
@@ -73,7 +88,7 @@ final class Model: ObservableObject {
     }
     @Published var error = ""
     @Published var result = ""
-    @Published var receiving = false
+    @Published var hasPlayback = false
     @Published var permission = false
     @Published var cancelling = false
     @Published var autoID = ""
@@ -89,6 +104,7 @@ final class Model: ObservableObject {
     var targetLabel:String { selected.isEmpty ? (autoName.isEmpty ? "speaker" : autoName) : name }
     var showCountdown: () -> Void = {}
     func configure() {
+        listener.onChange={ [weak self] in self?.onChange() }
         rooms.empty={ [weak self] in self?.stopSharing() }
         keys.onKey = { [weak self] key in self?.adjustMaster(key) }
         useKeys=prefs.object(forKey:"useVolumeKeys") as? Bool ?? true
@@ -143,6 +159,7 @@ final class Model: ObservableObject {
     func willSleep(){
         sleeping=true
         shareAfterOpen=false
+        listener.stop()
         rooms.finish()
         if stage==3 || stage==4 {cancel()}
         if active && !busy {stop()}
@@ -151,7 +168,7 @@ final class Model: ObservableObject {
     }
     func wake(){
         sleeping=false
-        if rooms.wifi {rooms.browse(true)}
+        if mode == .send {rooms.browse(true)}
         policy.disconnected()
         countdown=0
         refresh()
@@ -193,14 +210,14 @@ final class Model: ObservableObject {
                 return
             }
             let audible=engine.hasAudio()
-            if receiving != audible {receiving=audible}
+            if hasPlayback != audible {hasPlayback=audible}
         } else if !found.contains(where:{$0["uid"] == selected}) {
             let last = prefs.string(forKey:"speaker") ?? ""
             let next = target ? autoID : (found.contains(where:{$0["uid"] == last}) ? last : found.first?["uid"] ?? "")
             if selected != next { choose(next) }
         }
-        guard target && (!active || selected == autoID) else{return}
-        let action=policy.tick(now:now,present:true,active:active,audio:receiving,verify:verify,upgrading:upgrading)
+        guard mode != .receive,!listener.active,target && (!active || selected == autoID) else{return}
+        let action=policy.tick(now:now,present:true,active:active,audio:hasPlayback,verify:verify,upgrading:upgrading)
         upgrading=false
         if let deadline=policy.checkAt {
             let seconds=max(1,Int(ceil(deadline-now)))
@@ -240,7 +257,7 @@ final class Model: ObservableObject {
         result = ""
     }
     func start(calibrate:Bool,automatic:Bool=false){
-        guard !busy && !selected.isEmpty else{return}
+        guard mode != .receive,!listener.active,!sleeping,!busy && !selected.isEmpty else{return}
         if calibrate && (localOnly || rooms.live || !mix.canMeasure) {return}
         if !automatic { policy.manual();countdown=0 }
         error = ""
@@ -315,7 +332,7 @@ final class Model: ObservableObject {
                 self.cancelling = false
                 if let reason {
                     self.error = reason
-                    self.receiving = false
+                    self.hasPlayback = false
                     self.active = alreadyActive
                 } else {
                     self.offset = final
@@ -348,7 +365,7 @@ final class Model: ObservableObject {
             DispatchQueue.main.async {
                 self.active = false
                 self.clearWiFiSelection()
-                self.receiving = false
+                self.hasPlayback = false
                 self.error = reason
                 self.result = ""
                 self.stage = 0
@@ -357,6 +374,7 @@ final class Model: ObservableObject {
         }
     }
     func shutdown(){
+        listener.stop()
         rooms.finish()
         _=keys.sync(active:false,busy:false,wanted:false)
         if stage == 3 || stage == 4 {engine.cancel()}
@@ -401,7 +419,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
         status.button?.action = #selector(toggle)
         model.onChange = { [weak self] in self?.updateIcon() }
         updateIcon()
-        let host = GlassHost(rootView:Content(m:model,rooms:model.rooms,dismiss:{[weak self] in self?.window.orderOut(nil)}))
+        let host = GlassHost(rootView:Content(m:model,rooms:model.rooms,listener:model.listener,dismiss:{[weak self] in self?.window.orderOut(nil)}))
         host.sizingOptions = [.intrinsicContentSize]
         window = GlassPanel(contentRect:NSRect(x:0,y:0,width:392,height:600),
                             styleMask:[.borderless],backing:.buffered,defer:false)
@@ -422,7 +440,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
         window.setContentSize(host.fittingSize)
         model.showCountdown = { [weak self] in
             guard let self, !self.window.isVisible else{return}
-            if self.model.receiving {return}
+            if self.model.hasPlayback {return}
             self.transient=true
             self.dismissAt=nil
             self.show(activate:false)
@@ -458,8 +476,10 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
         RunLoop.main.add(refreshTimer,forMode:.common)
     }
     func updateIcon(){
-        status.button?.image = NSImage(systemSymbolName:model.active ? "waveform.circle.fill":"waveform",accessibilityDescription:"Pairtone")
-        status.button?.toolTip = "Pairtone"
+        let listening=model.listener.active
+        let symbol=listening ? "hifispeaker.fill" : model.active ? "waveform.circle.fill":"waveform"
+        status.button?.image = NSImage(systemSymbolName:symbol,accessibilityDescription:"Pairtone")
+        status.button?.toolTip = listening ? "Pairtone · "+model.listener.state.rawValue : "Pairtone"
     }
     @objc func sleeping(){model.willSleep()}
     @objc func waking(){model.wake()}

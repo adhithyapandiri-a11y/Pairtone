@@ -42,6 +42,27 @@ final class TestSpeaker:Speaker {
         audio.append(Data(repeating:9,count:1024))
         hub.broadcast(audio)
     }
+    static func testListener(){
+        let model=ReceiverModel()
+        precondition(!model.active && model.code.isEmpty)
+        model.start(localTest:true)
+        let first=model.code
+        precondition(first.count==16 && model.active)
+        model.start(localTest:true)
+        precondition(model.code==first)
+        model.stop()
+        precondition(!model.active && model.code.isEmpty)
+        model.start(localTest:true)
+        precondition(model.code != first)
+        model.onChange={ [model] in
+            guard model.state == .ready else{return}
+            model.onChange={}
+            model.stop()
+            precondition(!model.active && model.code.isEmpty)
+            print("PASS: start, stop, restart, fresh code and cleanup in the unified app.")
+            exit(0)
+        }
+    }
     static func main(){
         var clock=ClockFit()
         for i in 0..<60 {
@@ -76,12 +97,12 @@ final class TestSpeaker:Speaker {
             }
         }
         receiver.status={title,_ in
-            if title=="Paired" && output.frames==13 {
+            if title == .paired && output.frames==13 {
                 precondition(!output.opened)
                 hub.finish()
                 receiver.stop()
                 print("PASS: wrong code rejected, TLS pairing, clock probes, stereo frames, gain, mute and stop.")
-                exit(0)
+                DispatchQueue.main.async {testListener()}
             }
         }
         transport.async {receiver.start("Test",secret,localTest:true)}
