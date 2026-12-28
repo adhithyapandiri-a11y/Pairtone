@@ -165,7 +165,7 @@ private struct AudioTile: View {
     @ObservedObject var m:Model
     let output:Fader
     var isMac:Bool {output == .mac}
-    var name:String {isMac ? "MacBook Air Speakers" : m.name}
+    var name:String {isMac ? "Mac speakers" : m.name}
     var accent:Color {isMac ? seafoam : sky}
     var delay:Double {max(0,isMac ? m.offset : -m.offset)}
     var body:some View {
@@ -228,11 +228,118 @@ private struct TimingScale:View {
     }
 }
 
+private struct RemoteTile:View {
+    @ObservedObject var rooms:Rooms
+    let room:Room
+    private func set(_ edit:(inout Room)->Void){
+        guard var next=rooms.members.first(where:{$0.id==room.id}) else{return}
+        edit(&next)
+        rooms.update(next)
+    }
+    var body:some View {
+        VStack(spacing:8){
+            HStack {
+                Button {set{$0.muted.toggle()}} label:{
+                    Image(systemName:room.muted ? "speaker.slash.fill":"laptopcomputer")
+                        .foregroundStyle(room.muted ? amber:seafoam).font(.system(size:17))
+                }.buttonStyle(Press()).disabled(!room.ready).help("Toggle receiver mute")
+                Text(room.name).lineLimit(1).fontWeight(.semibold)
+                Spacer()
+                Text(room.ready ? (room.muted ? "Muted":"\(room.level)%"):"Pairing…").foregroundStyle(seafoam)
+                Button {rooms.remove(room.id)} label:{Image(systemName:"xmark.circle")}.buttonStyle(.plain).help("Disconnect")
+            }
+            if room.ready {
+                LevelBar(name:room.name,percent:room.level,color:seafoam,muted:room.muted){level in set{$0.level=level}}
+                HStack {
+                    Text("Timing").foregroundStyle(soft)
+                    Button {set{$0.trim=0}} label:{Text(String(format:"%+d ms",room.trim)).monospacedDigit()}.buttonStyle(.plain).help("Reset timing")
+                    Slider(value:Binding(get:{Double(room.trim)},set:{value in set{$0.trim=Int(value)}}),in:-150...150,step:1)
+                        .tint(seafoam).controlSize(.small).accessibilityLabel("Delay in milliseconds")
+                    Stepper("Adjust delay",value:Binding(get:{room.trim},set:{value in set{$0.trim=value}}),in:-150...150)
+                        .labelsHidden().controlSize(.small)
+                }.font(.system(size:12))
+            }
+        }.padding(16).pane(22)
+    }
+}
+
+private struct WiFiView:View {
+    @ObservedObject var m:Model
+    @ObservedObject var rooms:Rooms
+    private var choices:[Destination]{
+        rooms.found.filter{d in !rooms.members.contains{$0.name==d.name}}
+    }
+    private var selection:Destination? {choices.first{$0.name==rooms.target} ?? choices.first}
+    var body:some View {
+        VStack(spacing:9) {
+            if rooms.members.count<4 {
+                VStack(alignment:.leading,spacing:10){
+                    HStack {
+                        Label("Nearby Macs",systemImage:"wifi").font(.system(size:16,weight:.semibold))
+                        Spacer()
+                        Button {rooms.browse(false);rooms.browse(true)} label:{Image(systemName:"arrow.clockwise")}.buttonStyle(.plain).help("Search again")
+                    }
+                    if let selected=selection {
+                        Menu {
+                            ForEach(choices){item in Button(item.name){rooms.target=item.name;rooms.code=""}}
+                        } label:{Text(selected.name).lineLimit(1)}
+                        HStack {
+                            TextField("Receiver code",text:$rooms.code)
+                                .font(.system(size:13,design:.monospaced))
+                                .textFieldStyle(.roundedBorder)
+                                .onChange(of:rooms.code){_,v in rooms.code=PairCode.display(PairCode.clean(v))}
+                            Button(rooms.live ? "Pair & share":"Pair"){
+                                rooms.pair(selected,PairCode.clean(rooms.code))
+                                rooms.code=""
+                            }.disabled(PairCode.clean(rooms.code).count != 16).buttonStyle(.borderedProminent).tint(.teal)
+                        }
+                    } else {
+                        Text("Open Pairtone Receiver on another Mac on this Wi-Fi and click Start receiving.")
+                            .fixedSize(horizontal:false,vertical:true).foregroundStyle(soft)
+                    }
+                    if !rooms.notice.isEmpty {Text(rooms.notice).foregroundStyle(amber).fixedSize(horizontal:false,vertical:true)}
+                }.padding(17).pane(23)
+            }
+            if !rooms.members.isEmpty {
+                ScrollView {
+                    VStack(spacing:8){
+                        ForEach(rooms.members){room in RemoteTile(rooms:rooms,room:room)}
+                    }
+                }.frame(height:rooms.members.count==1 ? 126:250)
+            }
+            VStack(alignment:.leading,spacing:10){
+                Text(rooms.live ? "Sharing all system audio. Move timing left to play a receiver earlier or right to play it later." : "Shares all system audio, including calls and alerts, with every paired Mac. Wi-Fi adds 240 ms of buffering.")
+                    .font(.system(size:12.5)).fixedSize(horizontal:false,vertical:true)
+                if m.localOnly && m.active && !rooms.live {
+                    Text("Local audio is still on. Pause before turning routing off to avoid a volume jump.").foregroundStyle(amber).fixedSize(horizontal:false,vertical:true)
+                }
+                if !m.error.isEmpty {Text(m.error).foregroundStyle(amber).fixedSize(horizontal:false,vertical:true)}
+                Button {
+                    if rooms.live {m.stopSharing()} else {m.startSharing()}
+                } label:{
+                    Label(rooms.live ? "Stop sharing" : m.busy ? m.title : "Start sharing",systemImage:rooms.live ? "stop.fill":"waveform")
+                        .font(.system(size:14,weight:.semibold)).frame(maxWidth:.infinity,minHeight:40)
+                        .lens(Capsule(),tint:rooms.live ? Color.red.opacity(0.65):Color.teal.opacity(0.8))
+                        .contentShape(Capsule())
+                }.buttonStyle(Press()).disabled(m.busy || (!rooms.live && !rooms.available))
+                if rooms.available {
+                    Text(m.selected.isEmpty || m.localOnly ? "This Mac + paired Macs":"This Mac + "+m.name+" + paired Macs")
+                        .font(.caption).foregroundStyle(seafoam).lineLimit(1)
+                }
+            }.padding(17).pane(23)
+
+        }
+    }
+}
+
 struct Content: View {
     @ObservedObject var m:Model
+    @ObservedObject var rooms:Rooms
     var dismiss:()->Void = {}
     var state:String {
         guard m.active else{return "Off"}
+        if m.mix.muted(.master) || m.mix.level(.master)==0 {return "Muted"}
+        if rooms.live {return "Sharing"}
         if m.mix.gain(.mac)==0 && m.mix.gain(.bluetooth)==0 {return "Muted"}
         return m.receiving ? "Playing":"On"
     }
@@ -297,6 +404,8 @@ struct Content: View {
             }
         } else if !m.error.isEmpty {
             Text(m.error).foregroundStyle(amber)
+        } else if rooms.live {
+            Text("Stop Wi-Fi sharing before measuring Bluetooth timing.")
         } else if m.selected.isEmpty {
             Text(m.pinned ? "Waiting for " + m.autoName + " to reconnect." : "Connect a stereo Bluetooth speaker to begin.")
         } else if !m.mix.canMeasure {
@@ -328,7 +437,7 @@ struct Content: View {
                 }.font(.system(size:14,weight:.semibold)).frame(maxWidth:.infinity,minHeight:40)
                     .lens(Capsule(),tint:Color(red:0.04,green:0.55,blue:0.46).opacity(0.83))
                     .contentShape(Capsule())
-            }.buttonStyle(Press()).disabled(m.selected.isEmpty || !m.mix.canMeasure || (m.busy && m.stage != 3 && m.stage != 4) || m.cancelling)
+            }.buttonStyle(Press()).disabled(rooms.live || m.selected.isEmpty || !m.mix.canMeasure || (m.busy && m.stage != 3 && m.stage != 4) || m.cancelling)
             if m.permission {
                 Button("Open Privacy & Security"){
                     NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension")!)
@@ -346,10 +455,12 @@ struct Content: View {
     }
     private var options:some View {
         VStack(spacing:10) {
+            if !m.localOnly {
             setting("Auto-sync "+m.targetLabel,"arrow.triangle.2.circlepath",Binding(get:{m.pinned},set:{m.setAutomatic($0)}))
                 .disabled(m.busy || (m.selected.isEmpty && !m.pinned))
             if m.pinned {
                 setting("Check with tones on reconnect","waveform",Binding(get:{m.verify},set:{m.setVerify($0)})).disabled(m.busy)
+            }
             }
             setting("Use volume and mute keys","keyboard",Binding(get:{m.useKeys},set:{m.useKeys=$0}))
                 .help("Adjust or mute master volume while Pairtone is routing.")
@@ -377,10 +488,24 @@ struct Content: View {
     var body:some View {
         VStack(spacing:9){
             header
+            Picker("Outputs",selection:$rooms.wifi){
+                Text("Speakers").tag(false)
+                Text(rooms.live ? "Wi-Fi  •  Sharing" : "Wi-Fi Macs").tag(true)
+            }.pickerStyle(.segmented).labelsHidden().padding(8).pane(21)
+                .onChange(of:rooms.wifi){_,on in rooms.browse(on)}
             master
-            HStack(spacing:9){AudioTile(m:m,output:.mac); AudioTile(m:m,output:.bluetooth)}
-            measure
-            options
+            if rooms.wifi {
+                WiFiView(m:m,rooms:rooms)
+            } else {
+                if m.localOnly {
+                    AudioTile(m:m,output:.mac)
+                    Text("Pause audio and turn routing off above to switch to Bluetooth.").padding(16).pane()
+                }else{
+                    HStack(spacing:9){AudioTile(m:m,output:.mac); AudioTile(m:m,output:.bluetooth)}
+                    measure
+                }
+                options
+            }
         }
         .padding(3).frame(width:392)
         .foregroundStyle(Color.white).font(.system(size:13,weight:.medium))

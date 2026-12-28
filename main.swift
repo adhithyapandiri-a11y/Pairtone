@@ -4,6 +4,24 @@ import AVFoundation
 import ServiceManagement
 
 final class Model: ObservableObject {
+    let rooms=Rooms()
+    private let macRoute="pairtone.wifi"
+    var localOnly:Bool {selected==macRoute}
+    private var shareAfterOpen=false
+    func startSharing(){
+        guard rooms.available,!busy else{return}
+        skipCheck()
+        if active {rooms.share(engine.feed,mix);return}
+        if selected.isEmpty {choose(macRoute)}
+        shareAfterOpen=true
+        start(calibrate:false)
+    }
+    func stopSharing(){
+        shareAfterOpen=false
+        rooms.share(nil,mix)
+        // Keep local volume under Pairtone control if Wi-Fi drops. Releasing
+        // the tap here could jump straight to the hardware volume.
+    }
     @Published var devices = [[String:String]]()
     @Published var selected = ""
     @Published var active = false { didSet {syncKeys()} }
@@ -35,6 +53,7 @@ final class Model: ObservableObject {
     @Published private(set) var mix = Mix()
     private var volumeKey:String { "mix." + selected }
     private func applyMix(){
+        if rooms.live {rooms.share(engine.feed,mix)}
         engine.setMacGain(mix.gain(.mac), bluetoothGain:mix.gain(.bluetooth))
     }
     private func updateMix(_ change:(inout Mix)->Void){
@@ -70,6 +89,7 @@ final class Model: ObservableObject {
     var targetLabel:String { selected.isEmpty ? (autoName.isEmpty ? "speaker" : autoName) : name }
     var showCountdown: () -> Void = {}
     func configure() {
+        rooms.empty={ [weak self] in self?.stopSharing() }
         keys.onKey = { [weak self] key in self?.adjustMaster(key) }
         useKeys=prefs.object(forKey:"useVolumeKeys") as? Bool ?? true
         let first = !prefs.bool(forKey:"configured.v2")
@@ -122,6 +142,8 @@ final class Model: ObservableObject {
     private var sleeping = false
     func willSleep(){
         sleeping=true
+        shareAfterOpen=false
+        rooms.finish()
         if stage==3 || stage==4 {cancel()}
         if active && !busy {stop()}
         policy.disconnected()
@@ -129,6 +151,7 @@ final class Model: ObservableObject {
     }
     func wake(){
         sleeping=false
+        if rooms.wifi {rooms.browse(true)}
         policy.disconnected()
         countdown=0
         refresh()
@@ -164,7 +187,7 @@ final class Model: ObservableObject {
             if countdown>0 {countdown=0}
         }
         if active {
-            if !found.contains(where:{$0["uid"] == selected}) || !engine.healthy(){
+            if (!localOnly && !found.contains(where:{$0["uid"] == selected})) || !engine.healthy(){
                 if target && selected == autoID {policy.retry(now:now)}
                 stop(target ? "Audio changed. Waiting for stereo output." : "")
                 return
@@ -199,9 +222,10 @@ final class Model: ObservableObject {
     func choose(_ uid:String){
         guard !active && !busy else{return}
         selected = uid
-        if !uid.isEmpty { prefs.set(uid,forKey:"speaker") }
+        if !uid.isEmpty && !localOnly { prefs.set(uid,forKey:"speaker") }
         offset = prefs.double(forKey:key)
         mix = Mix(saved:prefs.dictionary(forKey:volumeKey) as? [String:Int] ?? [:])
+        if localOnly && prefs.object(forKey:volumeKey)==nil {mix.set(.master,30)}
         applyMix()
         result = ""
         error = ""
@@ -217,7 +241,7 @@ final class Model: ObservableObject {
     }
     func start(calibrate:Bool,automatic:Bool=false){
         guard !busy && !selected.isEmpty else{return}
-        if calibrate && !mix.canMeasure {return}
+        if calibrate && (localOnly || rooms.live || !mix.canMeasure) {return}
         if !automatic { policy.manual();countdown=0 }
         error = ""
         result = ""
@@ -244,12 +268,14 @@ final class Model: ObservableObject {
     }
     private func open(_ calibrate:Bool,automatic:Bool) {
         stage = 2
-        let alreadyActive = active, uid = selected, ms = offset
+        let alreadyActive = active, uid = localOnly ? "" : selected, ms = localOnly ? 0 : offset
         queue.async {
             if !alreadyActive {
                 self.engine.setOffset(ms)
                 if let reason = self.engine.start(uid) {
                     DispatchQueue.main.async {
+                        self.shareAfterOpen=false
+                        if self.localOnly {self.clearWiFiSelection()}
                         self.error = reason
                         self.permission = true
                         if automatic {self.policy.retry(now:self.clock)}
@@ -263,6 +289,11 @@ final class Model: ObservableObject {
                 self.onChange()
                 if !calibrate {
                     self.stage = 0
+                    if self.shareAfterOpen {
+                        self.shareAfterOpen=false
+                        if self.rooms.available {self.rooms.share(self.engine.feed,self.mix)}
+                        else {self.error="Receiver disconnected. Local audio is still on."}
+                    }else if self.localOnly {self.manualStop()}
                     if automatic {
                         self.policy.opened(now:self.clock,verify:self.verify && self.mix.canMeasure)
                         self.result = self.saved ? "Saved timing applied for " + self.name + "." : "Connected to " + self.name + "."
@@ -300,6 +331,9 @@ final class Model: ObservableObject {
         cancelling = true
         engine.cancel()
     }
+    private func clearWiFiSelection(){
+        if localOnly {selected=""}
+    }
     func manualStop(){
         policy.manual()
         countdown=0
@@ -307,11 +341,13 @@ final class Model: ObservableObject {
     }
     func stop(_ reason:String = ""){
         guard active && !busy else{return}
+        rooms.share(nil,mix)
         stage = 5
         queue.async {
             self.engine.stop()
             DispatchQueue.main.async {
                 self.active = false
+                self.clearWiFiSelection()
                 self.receiving = false
                 self.error = reason
                 self.result = ""
@@ -321,6 +357,7 @@ final class Model: ObservableObject {
         }
     }
     func shutdown(){
+        rooms.finish()
         _=keys.sync(active:false,busy:false,wanted:false)
         if stage == 3 || stage == 4 {engine.cancel()}
         queue.sync {engine.stop()}
@@ -364,7 +401,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
         status.button?.action = #selector(toggle)
         model.onChange = { [weak self] in self?.updateIcon() }
         updateIcon()
-        let host = GlassHost(rootView:Content(m:model,dismiss:{[weak self] in self?.window.orderOut(nil)}))
+        let host = GlassHost(rootView:Content(m:model,rooms:model.rooms,dismiss:{[weak self] in self?.window.orderOut(nil)}))
         host.sizingOptions = [.intrinsicContentSize]
         window = GlassPanel(contentRect:NSRect(x:0,y:0,width:392,height:600),
                             styleMask:[.borderless],backing:.buffered,defer:false)

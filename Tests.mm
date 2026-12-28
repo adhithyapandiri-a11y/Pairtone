@@ -54,6 +54,50 @@ int main(){
         }catch(...){rejected=true;}
         assert(rejected==(speaker!=-1));
     }
+    // A timestamped impulse must leave the laptop and a receiver on different
+    // clocks at the same instant, including positive Bluetooth compensation.
+    for(int source:{44100,48000})for(int receiver:{44100,48000})for(int offset:{0,180,-90}){
+        auto sender=std::make_unique<Player>(source);
+        auto network=std::make_unique<relay::Feed>();
+        auto sink=std::make_unique<relay::Playout>();
+        network->enable(true); network->silent=false;
+        sender->outputs=1; sender->feed=network.get();sender->gain=1;
+        sender->desired=frames(offset/1000.,source);sender->delay.reset(sender->desired);
+        sender->buffer.reset(frames(relay::leadTime,source));
+        sink->gain=1;sink->volume=1;
+        float input[1024]{},output[1024]{};
+        AudioBufferList src={1,{{2,sizeof(input),input}}},dest={1,{{2,sizeof(output),output}}};
+        input[200]=0.9;input[201]=-0.7;
+        int local=-1,remote=-1;
+        for(int pos=0;pos<source;pos+=512){
+            sender->render(&src,&dest,10+double(pos)/source);
+            input[200]=input[201]=0;
+            for(int i=0;i<512;i++)if(output[i*2]>.5)local=pos+i;
+            while(auto b=network->next()){
+                assert(sink->accept(b,b->size(),123.45));
+                network->pop();
+            }
+        }
+        sink->render(133.45,receiver,receiver,[&](int i,int c,float v){
+            if(c==0 && v>.35)remote=i;
+        });
+        assert(local==100+frames(relay::leadTime,source)+std::max(0,sender->desired.load()));
+        assert(remote>=0 && std::abs(double(remote)/receiver-double(local)/source)<.00005);
+        assert(!sender->bad);
+        network->put(1,source,32,[](int,int){return .7f;});
+        network->enable(false);network->enable(true);
+        assert(!network->next());
+        relay::Block bad{};
+        assert(!sink->accept(&bad,0,0));
+        bad.count=2048;bad.rate=source;
+        assert(!sink->accept(&bad,sizeof(bad),0));
+        bad.count=1;bad.when=NAN;
+        assert(!sink->accept(&bad,bad.size(),0));
+        bad.when=20;bad.pcm[0][0]=30000;
+        assert(sink->accept(&bad,bad.size(),0));
+        sink->render(25,receiver,100,[](int,int,float sample){assert(sample==0);});
+    }
+    puts("PASS: Wi-Fi timestamps, sample-rate conversion, buffer alignment, stale and malformed blocks.");
     Player p(44100);
     float left[2048]={},right[2048]={},src[2048]={};
     struct Stereo { UInt32 count; AudioBuffer buf[2]; } dest={2,{{2,sizeof(left),left},{2,sizeof(right),right}}};

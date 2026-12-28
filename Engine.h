@@ -1,6 +1,8 @@
+#import "Relay.h"
 #import <Foundation/Foundation.h>
 NS_ASSUME_NONNULL_BEGIN
 @interface PTEngine : NSObject
+@property(nonatomic,readonly) PTFeed* feed;
 + (BOOL)microphoneBusy;
 + (NSArray<NSDictionary<NSString *,NSString *> *> *)devices;
 - (NSString * _Nullable)start:(NSString *)uid;

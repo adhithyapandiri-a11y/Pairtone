@@ -1,6 +1,23 @@
-# Pairtone
+# Pairtone 2.0
 
-Pairtone is a macOS menu bar app that plays audio through your MacBook speakers and a Bluetooth speaker together. It measures the gap with the built-in microphone, delays whichever speaker plays first, and checks the result. It remembers the correction for your next connection.
+Pairtone plays system audio on your Mac, an optional Bluetooth speaker and up to four paired Macs on your local network. The sender lives in the menu bar. **Pairtone Receiver** is a separate app for the other Macs. Both require macOS 14.2 or later.
+
+## Play through another Mac
+
+1. Connect the Macs to the same private Wi-Fi. Set a comfortable hardware volume on each. Pause playback while changing routes.
+2. On each listening Mac, open [Pairtone Receiver](https://github.com/adhithyapandiri-a11y/Pairtone/releases/tag/v2.0.0-beta.1) and click **Start receiving**. Allow local network access if asked. The receiver shows a temporary code. Keep that window open.
+3. On the sending Mac, click Pairtone’s waveform in the menu bar and choose **Wi-Fi Macs**. Allow local network access. Choose the receiver and enter its code, then click **Pair**. Pairing alone starts no audio when sharing is off.
+4. Check the listed outputs. If a stereo Bluetooth speaker is selected, Pairtone includes it and uses its saved timing. Disconnect Bluetooth before starting if you only want the Macs.
+5. Click **Start sharing**. Allow system audio recording on the sender if asked. Play something quietly. **Master** affects all outputs. Each receiver has a separate mute button, level and timing adjustment. The initial Mac-only master is 30% and each receiver starts at 70% of master. With Bluetooth, the existing saved mix applies.
+6. Listen from your usual seat. If a receiving Mac sounds late, decrease its timing. If it sounds early, increase it. Use the stepper for 1 ms changes. Click the timing value to reset it. The receiver shows the network round trip, which is different from audible speaker alignment.
+
+**Stop sharing** ends network audio but keeps the local route and volume in place. Pause playback before switching routing off or quitting because macOS resumes at its own hardware volume. Stop receiving or close the receiver window to end that pairing. After a disconnect, click **Start receiving** again for a new code. Pairing another Mac during a stream immediately includes it.
+
+The receiver ZIP is a universal build for Apple silicon and Intel. This beta is ad hoc signed and has no Apple notarization. macOS may block the download. You can build both apps from the source below. Live multi-Mac alignment still needs testing on physical machines.
+
+### If a Mac does not appear
+
+Check **System Settings → Privacy & Security → Local Network** on both Macs. Allow incoming connections for the receiver if macOS asks. Use the refresh button in **Wi-Fi Macs**. Guest Wi-Fi that isolates devices can block discovery or playback. The receiver uses its built-in stereo speakers, so unplug headphones. If **Enable direct keys** appears on the sender after updating, recheck Accessibility access.
 
 ## Build and run
 
@@ -11,11 +28,14 @@ git clone https://github.com/adhithyapandiri-a11y/Pairtone.git
 cd Pairtone
 ./build.sh ./Pairtone.app
 open ./Pairtone.app
+
+# To build the separate receiver
+./receiver.sh "./Pairtone Receiver.app"
 ```
 
 The build script runs the tests and signs the local app with an ad hoc signature. Quit Pairtone before replacing a running build. macOS may request audio permissions again after a rebuild.
 
-## Sync your speakers
+## Measure a Bluetooth speaker
 
 1. Connect a stereo Bluetooth speaker and unplug wired headphones. In Audio MIDI Setup, check that the speaker and built-in output use the same sample rate. Make sure both are audible at comfortable volumes.
 2. Open Pairtone from the waveform icon in the menu bar. Pause media and choose **Measure & sync**. Allow microphone access for calibration and system audio recording for playback.
@@ -57,9 +77,17 @@ Enable **Auto-sync** for your speaker. Pairtone waits for the stereo output to b
 
 ## How it works
 
-Pairtone creates a private, four-channel Core Audio aggregate device with drift compensation. A stereo process tap captures system audio and excludes Pairtone itself. A delay line holds back one pair of output channels by up to 500 ms. The existing default output and Audio MIDI configuration are left in place.
+Pairtone creates a private Core Audio aggregate device with two channels for the local Mac and two more if using Bluetooth. A stereo process tap captures system audio and excludes Pairtone itself. A delay line holds back one pair of output channels by up to 500 ms. The existing default output and Audio MIDI configuration are left in place.
 
-During calibration, a matched filter compares the microphone signal with alternating rising and falling sweeps. The app looks for consistent arrival times across multiple pairs. Audio is processed locally in memory. Pairtone stores speaker identifiers, delays, volume levels and mute settings in macOS preferences. It does not save audio recordings or transmit them over the network.
+During calibration, a matched filter compares the microphone signal with alternating rising and falling sweeps. The app looks for consistent arrival times across multiple pairs. Microphone calibration runs locally in memory and is disabled while sharing. Pairtone stores speaker identifiers, delays, volume levels and mute settings in macOS preferences. It does not save recordings.
+
+### Network audio and privacy
+
+While **Start receiving** is active, Bonjour advertises the receiving Mac’s name on the local network. Pairtone uses a random 16-character code for that session, with TLS-PSK over TCP through Network.framework. Codes stay in memory. Only give a code to someone you trust. The receiver accepts one sender at a time.
+
+Sharing sends all captured system playback, including alerts, calls and other private audio, to the paired receivers. The audio travels directly over the local network. The receiver needs neither microphone nor system capture access. Pairtone exchanges clock probes, filters high round trips and schedules time-stamped 16-bit stereo PCM against the receiving speaker’s hardware clock. The shared 240 ms buffer is added to local playback too. Each receiver can shift playback by ±150 ms. Late blocks expire. The clock estimate compensates for drift, while microphone-based acoustic measurement currently covers Bluetooth only.
+
+At 48 kHz, allow about 1.54 Mbit/s per receiving Mac before overhead. Wi-Fi delays or a sleeping Mac can interrupt playback. Added latency makes this mode best for music.
 
 ## Limitations
 
@@ -70,4 +98,4 @@ During calibration, a matched filter compares the microphone signal with alterna
 
 ## Tests
 
-The build runs `AutoTests.swift` for volume key decoding, mixer settings and reconnect behavior and `Tests.mm` for stereo routing and simulated acoustic measurements. These cover positive and negative delays, reflections, noise, unequal speaker levels, volume ramps, mute, silence and missing output. A physical microphone test is still needed to check your own setup.
+The build runs `AutoTests.swift` for volume key decoding, mixer settings and reconnect behavior and `Tests.mm` for stereo routing and simulated acoustic measurements. These cover positive and negative delays, reflections, noise, unequal speaker levels, volume ramps, mute, silence and missing output. The audio tests also simulate synchronized playback with differing sample rates, clock offsets and Bluetooth delays. `LinkTests.swift` runs the sender and receiver over encrypted loopback connections using a simulated speaker. It checks rejection of an incorrect code, clock estimation, frame delivery, mute, gain and stop. These tests do not prove acoustic alignment across real Macs.

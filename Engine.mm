@@ -1,4 +1,5 @@
 #import "Engine.h"
+#import "Hardware.hpp"
 #import <CoreAudio/CoreAudio.h>
 #import <CoreAudio/AudioHardwareTapping.h>
 #import <CoreAudio/CATapDescription.h>
@@ -10,53 +11,6 @@
 
 using namespace pt;
 using namespace std::chrono_literals;
-using ID=AudioObjectID;
-using Scope=AudioObjectPropertyScope;
-constexpr Scope out=kAudioObjectPropertyScopeOutput, in=kAudioObjectPropertyScopeInput, global=kAudioObjectPropertyScopeGlobal;
-constexpr ID systemID=kAudioObjectSystemObject;
-static AudioObjectPropertyAddress key(UInt32 selector,Scope scope=global){
-    return {selector,scope,kAudioObjectPropertyElementMain};
-}
-template<class T> static T get(ID obj,UInt32 selector,Scope scope=global){
-    auto prop=key(selector,scope);
-    T v{}; UInt32 size=sizeof(v);
-    if(!obj || AudioObjectGetPropertyData(obj,&prop,0,nullptr,&size,&v))return {};
-    return v;
-}
-static NSString* stringProp(ID obj,UInt32 selector){
-    return CFBridgingRelease(get<CFStringRef>(obj,selector))?:@"";
-}
-static NSString* uid(ID dev){return stringProp(dev,kAudioDevicePropertyDeviceUID);}
-static double hz(ID dev){return get<Float64>(dev,kAudioDevicePropertyNominalSampleRate);}
-static std::vector<ID> ids(ID obj,UInt32 selector,Scope scope=global){
-    auto prop=key(selector,scope); UInt32 size=0;
-    if(AudioObjectGetPropertyDataSize(obj,&prop,0,nullptr,&size)||!size)return {};
-    std::vector<ID> list(size/sizeof(ID));
-    if(AudioObjectGetPropertyData(obj,&prop,0,nullptr,&size,list.data()))return {};
-    list.resize(size/sizeof(ID)); return list;
-}
-static int channels(ID obj,Scope scope){
-    int n=0;
-    for(auto stream:ids(obj,kAudioDevicePropertyStreams,scope)){
-        auto f=get<AudioStreamBasicDescription>(stream,kAudioStreamPropertyVirtualFormat);
-        if(f.mFormatID!=kAudioFormatLinearPCM || !(f.mFormatFlags&kAudioFormatFlagIsFloat) || f.mBitsPerChannel!=32)return -1;
-        n+=f.mChannelsPerFrame;
-    }
-    return n;
-}
-static void check(OSStatus status,const char* message){
-    if(status)throw std::runtime_error(std::string(message)+" ("+std::to_string(status)+")");
-}
-static std::vector<ID> devices(){return ids(systemID,kAudioHardwarePropertyDevices);}
-static ID lookup(NSString* name){
-    for(auto d:devices())if([uid(d) isEqualToString:name])return d;
-    return 0;
-}
-static ID builtin(Scope scope){
-    for(auto d:devices())if(get<UInt32>(d,kAudioDevicePropertyTransportType)==kAudioDeviceTransportTypeBuiltIn &&
-        channels(d,scope)>0)return d;
-    return 0;
-}
 // Query only published controls. Never change hardware levels or mute state.
 static bool silentOutput(ID device){
     if(get<UInt32>(device,kAudioDevicePropertyMute,out))return true;
@@ -76,16 +30,18 @@ static void requireAudible(ID device){
     }
 }
 static ID makeAggregate(ID local,ID remote,NSString* tapUID){
+    NSMutableArray* outputs=[NSMutableArray arrayWithObject:
+        @{@kAudioSubDeviceUIDKey:uid(local),@kAudioSubDeviceDriftCompensationKey:@NO}];
+    if(remote)[outputs addObject:
+        @{@kAudioSubDeviceUIDKey:uid(remote),@kAudioSubDeviceDriftCompensationKey:@YES,
+          @kAudioSubDeviceDriftCompensationQualityKey:@127}];
     NSMutableDictionary* desc=[@{
         @kAudioAggregateDeviceNameKey:@"Pairtone Session",
         @kAudioAggregateDeviceUIDKey:[@"local.pairtone." stringByAppendingString:NSUUID.UUID.UUIDString],
         @kAudioAggregateDeviceIsPrivateKey:@YES,
         @kAudioAggregateDeviceIsStackedKey:@NO,
         @kAudioAggregateDeviceMainSubDeviceKey:uid(local),
-        @kAudioAggregateDeviceSubDeviceListKey:@[
-            @{@kAudioSubDeviceUIDKey:uid(local),@kAudioSubDeviceDriftCompensationKey:@NO},
-            @{@kAudioSubDeviceUIDKey:uid(remote),@kAudioSubDeviceDriftCompensationKey:@YES,
-              @kAudioSubDeviceDriftCompensationQualityKey:@127}]
+        @kAudioAggregateDeviceSubDeviceListKey:outputs
     } mutableCopy];
     if(tapUID){
         desc[@kAudioAggregateDeviceTapAutoStartKey]=@NO;
@@ -94,20 +50,6 @@ static ID makeAggregate(ID local,ID remote,NSString* tapUID){
     ID idOut=0;
     check(AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)desc,&idOut),"Couldn’t group these speakers");
     return idOut;
-}
-struct Lane {float *p=nullptr; unsigned stride=0;
-    float& operator[](int i){return p[i*stride];}
-};
-static int mapChannels(const AudioBufferList* list,Lane* lanes,int capacity,int& length){
-    if(!list)return 0;
-    int n=0;
-    for(unsigned b=0;b<list->mNumberBuffers;b++){
-        auto& a=list->mBuffers[b];
-        if(!a.mData || !a.mNumberChannels || n+a.mNumberChannels>capacity)return -1;
-        length=std::min(length,int(a.mDataByteSize/(4*a.mNumberChannels)));
-        for(unsigned c=0;c<a.mNumberChannels;c++)lanes[n++]={static_cast<float*>(a.mData)+c,a.mNumberChannels};
-    }
-    return n;
 }
 // Only the audio callback writes current/step. The UI publishes targets
 // between buffers. An 8 ms ramp avoids a discontinuity on volume or mute.
@@ -132,6 +74,11 @@ struct VolumeRamp {
 };
 struct Player {
     VolumeRamp volume[2];
+    relay::Feed* feed=nullptr;
+    int outputs=2;
+    double latency=0, scale=relay::tickScale();
+    pt::Delay buffer;
+
     double rate;
     Probe probe;
     pt::Delay delay;
@@ -140,11 +87,11 @@ struct Player {
     int serial=0, frame=0, testDelay=0;
     float gain=0;
     Player(double r):rate(r),probe(r){}
-    void render(const AudioBufferList* input,AudioBufferList* output){
+    void render(const AudioBufferList* input,AudioBufferList* output,double time=0){
         ++ticks;
         int n=65536;
         Lane src[2],dest[4];
-        if(mapChannels(output,dest,4,n)!=4){bad=true;return;}
+        if(mapChannels(output,dest,4,n)!=2*outputs){bad=true;return;}
         int available=n;
         int inputs=mapChannels(input,src,2,available);
         bool test=measuring.load();
@@ -152,15 +99,26 @@ struct Player {
         if(!test && serial==asked)frame=frames(seconds,rate);
         if(serial!=asked){frame=0;serial=asked;testDelay=desired.load();}
         for(auto& fader:volume)fader.update(std::max(1,frames(0.008,rate)));
-        delay.aim(desired.load());
+        int correction=desired.load();
+        delay.aim(correction);
+        bool live=!test && feed && (feed->epoch.load()&1);
+        buffer.aim(live?frames(relay::leadTime,rate):0);
+        if(live && time>0){
+            double when=time+latency+relay::leadTime+std::max(0,correction)/rate;
+            feed->put(when,rate,n,[&](int i,int c){
+                return inputs==2 && i<available?src[c][i]:0.f;
+            });
+        }
         float peak=0;
         for(int i=0;i<n;i++){
             bool pass=!test && inputs==2 && i<available;
             float l=pass?src[0][i]:0,r=pass?src[1][i]:0;
             peak=std::max(peak,std::abs(l)+std::abs(r));
-            delay.push(l,r);
+            buffer.push(l,r);
+            delay.push(buffer.read(0,0),buffer.read(1,0));
+            buffer.advance();
             gain=test?0:std::min(1.f,gain+0.001f);
-            for(int s=0;s<2;s++){
+            for(int s=0;s<outputs;s++){
                 float tone=test && serial && frame<frames(seconds,rate)?probe.at(frame,s,testDelay):0;
                 float level=volume[s].next();
                 for(int c=0;c<2;c++) {
@@ -174,8 +132,9 @@ struct Player {
         if(peak>0.00005f)signal=ticks.load();
     }
 };
-static OSStatus renderIO(ID,const AudioTimeStamp*,const AudioBufferList* input,const AudioTimeStamp*,AudioBufferList* output,const AudioTimeStamp*,void* ctx){
-    static_cast<Player*>(ctx)->render(input,output);return noErr;
+static OSStatus renderIO(ID,const AudioTimeStamp*,const AudioBufferList* input,const AudioTimeStamp*,AudioBufferList* output,const AudioTimeStamp* stamp,void* ctx){
+    auto p=static_cast<Player*>(ctx);
+    p->render(input,output,stamp?stamp->mHostTime*p->scale:0);return noErr;
 }
 struct Capture {
     Samples data;
@@ -195,16 +154,6 @@ static OSStatus captureIO(ID,const AudioTimeStamp*,const AudioBufferList* input,
     }
     return noErr;
 }
-struct IO {
-    ID dev=0; AudioDeviceIOProcID proc=nullptr;
-    void start(ID id,AudioDeviceIOProc fn,void* context){
-        dev=id;
-        check(AudioDeviceCreateIOProcID(id,fn,context,&proc),"Can’t attach the audio stream");
-        check(AudioDeviceStart(id,proc),"Can’t start audio. Check privacy permissions");
-    }
-    void stop(){if(proc){AudioDeviceStop(dev,proc);AudioDeviceDestroyIOProcID(dev,proc);proc=nullptr;}}
-    ~IO(){stop();}
-};
 struct Session {
     ID local=0,remote=0,tap=0,group=0;
     std::unique_ptr<Player> player;
@@ -218,13 +167,14 @@ struct Session {
         if(group)AudioHardwareDestroyAggregateDevice(group);
         if(tap)AudioHardwareDestroyProcessTap(tap);
     }
-    void start(NSString* name,double ms,float mac,float bluetooth){
-        local=builtin(out);remote=lookup(name);
-        if(!local || !remote || channels(local,out)!=2 || channels(remote,out)!=2)
+    void start(NSString* name,double ms,float mac,float bluetooth,relay::Feed* feed){
+        bool paired=[name length]>0;
+        local=builtin(out);remote=paired?lookup(name):0;
+        if(!local || channels(local,out)!=2 || (paired && (!remote || channels(remote,out)!=2)))
             throw std::runtime_error("Connect a stereo Bluetooth speaker and unplug wired headphones.");
-        if(channels(local,in)!=0 || channels(remote,in)!=0)
+        if(channels(local,in)!=0 || (remote && channels(remote,in)!=0))
             throw std::runtime_error("This output also has an input stream. Select a stereo playback device.");
-        if(hz(local)!=hz(remote))
+        if(remote && hz(local)!=hz(remote))
             throw std::runtime_error("Set both outputs to the same sample rate in Audio MIDI Setup, then retry.");
         pid_t pid=getpid(); ID selfID=0;UInt32 size=sizeof(selfID);
         auto prop=key(kAudioHardwarePropertyTranslatePIDToProcessObject);
@@ -236,14 +186,20 @@ struct Session {
         NSString* tapName=stringProp(tap,kAudioTapPropertyUID);
         if(!tapName.length)throw std::runtime_error("Couldn’t open system audio.");
         group=makeAggregate(local,remote,tapName);
+        std::vector<ID> wanted{local};
+        if(remote)wanted.push_back(remote);
+        int width=remote?4:2;
         for(int i=0;i<40;i++){
             std::this_thread::sleep_for(50ms);
-            if(channels(group,in)==2 && channels(group,out)==4 && hz(group)==hz(local))break;
+            if(channels(group,in)==2 && channels(group,out)==width && hz(group)==hz(local))break;
         }
-        if(channels(group,in)!=2 || channels(group,out)!=4 || hz(group)!=hz(local) ||
-           ids(group,kAudioAggregateDevicePropertyActiveSubDeviceList)!=std::vector<ID>{local,remote})
-            throw std::runtime_error("Couldn’t open both stereo outputs. Reconnect Bluetooth and retry.");
+        if(channels(group,in)!=2 || channels(group,out)!=width || hz(group)!=hz(local) ||
+           ids(group,kAudioAggregateDevicePropertyActiveSubDeviceList)!=wanted)
+            throw std::runtime_error("Couldn’t open the selected outputs. Check your sound settings and retry.");
         player=std::make_unique<Player>(hz(group));
+        player->outputs=width/2;
+        player->feed=feed;
+        player->latency=streamLatency(local);
         set(ms);
         player->delay.reset(player->desired.load());
         player->volume[0].prime(mac);
@@ -254,8 +210,8 @@ struct Session {
     bool healthy(){
         int t=player->ticks.load();
         stalls=t==lastTicks?stalls+1:0;lastTicks=t;
-        return stalls<5 && !player->bad && hz(local)==player->rate && hz(remote)==player->rate &&
-            get<UInt32>(remote,kAudioDevicePropertyDeviceIsAlive) && channels(group,out)==4 && channels(group,in)==2;
+        return stalls<5 && !player->bad && hz(local)==player->rate && (!remote || (hz(remote)==player->rate &&
+            get<UInt32>(remote,kAudioDevicePropertyDeviceIsAlive))) && channels(group,out)==(remote?4:2) && channels(group,in)==2;
     }
     Result pass(ID mic){
         requireAudible(local); requireAudible(remote);
@@ -303,16 +259,37 @@ struct Session {
     }
 };
 
+@implementation PTFeed {
+    std::unique_ptr<relay::Feed> _pipe;
+}
+- (instancetype)init {
+    if((self=[super init]))_pipe=std::make_unique<relay::Feed>();
+    return self;
+}
+- (relay::Feed*)pipe {return _pipe.get();}
+- (void)setSharing:(BOOL)enabled {_pipe->enable(enabled);}
+- (void)setSilent:(BOOL)silent {_pipe->silent=bool(silent);}
+- (NSData*)take {
+    auto b=_pipe->next();
+    if(!b)return nil;
+    NSData* result=[NSData dataWithBytes:b length:b->size()];
+    _pipe->pop();
+    return result;
+}
+@end
+
 @implementation PTEngine {
+    PTFeed* _feed;
     std::atomic<bool> _cancelled;
     std::unique_ptr<Session> _session;
     double _offset;
     float _macGain, _bluetoothGain;
 }
 - (instancetype)init {
-    if((self=[super init])){_macGain=_bluetoothGain=1.f;}
+    if((self=[super init])){_feed=[PTFeed new];_macGain=_bluetoothGain=1.f;}
     return self;
 }
+- (PTFeed*)feed {return _feed;}
 - (void)setMacGain:(float)mac bluetoothGain:(float)bluetooth {
     _macGain=std::clamp(mac,0.f,1.f);
     _bluetoothGain=std::clamp(bluetooth,0.f,1.f);
@@ -337,7 +314,7 @@ struct Session {
 - (NSString*)start:(NSString*)name{
     try{
         _session=std::make_unique<Session>(_cancelled);
-        _session->start(name,_offset,_macGain,_bluetoothGain);
+        _session->start(name,_offset,_macGain,_bluetoothGain,[_feed pipe]);
         return nil;
     }catch(const std::exception& e){_session.reset();return [NSString stringWithUTF8String:e.what()];}
 }
