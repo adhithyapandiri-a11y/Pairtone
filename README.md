@@ -1,8 +1,8 @@
-# Pairtone 2.0.1
+# Pairtone 2.1.0
 
 [Download Pairtone for Mac](https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest/download/Pairtone.zip) · [Release notes](https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest)
 
-Install the same **Pairtone.app** on every Mac. The universal download works on Apple silicon and Intel Macs running macOS 14.2 or later. Unzip it, move Pairtone to Applications, then open it. Click the waveform in the menu bar to change modes.
+**Update all Macs to 2.1 before pairing.** Earlier versions use a different pairing protocol. Install the same **Pairtone.app** on every Mac. The universal download works on Apple silicon and Intel Macs running macOS 14.2 or later. Unzip it, move Pairtone to Applications, then open it. Click the waveform in the menu bar to change modes.
 
 | Mode | What this Mac does |
 | --- | --- |
@@ -21,11 +21,21 @@ When a Bluetooth speaker connects during Mac-only playback, pause playback and s
 ## Play through another Mac
 
 1. Connect the Macs to the same private Wi-Fi. Set a comfortable hardware volume on each. Pause playback while changing routes.
-2. On each listening Mac, open Pairtone and choose **Receive → Start receiving**. Allow local network access if asked. A temporary pairing code appears. If local routing is on, pause playback and switch routing off first.
+2. On each listening Mac, open Pairtone and choose **Receive → Start receiving**. Allow local network access if asked. A four-digit code appears. It expires after two minutes or three failed attempts. Click Start receiving again for a new code. If local routing is on, pause playback and switch routing off first.
 3. On the Mac playing the audio, choose **Send**. Allow local network access. Select the other Mac, enter its code and click **Pair**. Pairing alone starts no audio when sharing is off.
 4. Check the listed outputs. If a stereo Bluetooth speaker is selected, Pairtone includes it and uses its saved timing. Disconnect Bluetooth before starting if you only want the Macs.
 5. Click **Start sharing**. Allow system audio recording on the sender if asked. Play something quietly. **Master** affects all outputs. Each receiver has a separate mute button, level and timing adjustment. The initial Mac-only master is 30% and each receiver starts at 70% of master. With Bluetooth, the existing saved mix applies.
-6. Listen from your usual seat. If a receiving Mac sounds late, decrease its timing. If it sounds early, increase it. Use the stepper for 1 ms changes. Click the timing value to reset it. The receiver shows the network round trip, which is different from audible speaker alignment.
+6. To measure the group, pause audio and choose **Measure all Macs** in **Send**. Allow microphone access on the sender if asked.
+
+### Measure all Macs
+
+Place the Macs in the same quiet room, with the sending Mac near your listening position. Unmute each speaker and use comfortable, audible levels. Pause music and calls, and close other apps that are using the microphone. If you also use Bluetooth, measure that speaker separately before sharing.
+
+The group test starts only when you click **Measure all Macs** while sharing. Pairtone plays short test sweeps from the sender and each receiving Mac in turn. The sender listens for three rounds, adjusts each Wi-Fi output automatically and repeats the rounds to verify the result. Expect roughly 9–21 seconds, depending on group size and saved Bluetooth delay. Bluetooth stays quiet during these sweeps and keeps its own correction.
+
+The check passes only when the measured spread across all Macs, including the sender, is 6 ms or less. Each Mac’s Δ value is its measured difference from the sender. If a Mac cannot be heard, disconnects, needs more than 150 ms of correction, or fails verification, Pairtone restores the previous group settings. Cancel also restores those settings.
+
+Corrections apply to the current pairing. Measure again after reconnecting or moving the speakers. You can still change each Mac’s timing in 1 ms steps. Decrease the delay if it sounds late or increase it if it sounds early. Network round trip and audible delay are different measurements. Results depend on the room and microphone position.
 
 **Stop sharing** ends network audio but keeps the local route and volume in place. Pause playback before switching routing off or quitting because macOS resumes at its own hardware volume. Pairing another Mac during a stream immediately includes it.
 
@@ -37,11 +47,12 @@ Check **System Settings → Privacy & Security → Local Network** on both Macs.
 
 ## Build and run
 
-You'll need macOS 14.2 or later and Xcode Command Line Tools with Swift, Clang and the macOS 26 SDK or newer. Pairtone has been tested on Apple silicon. It uses Core Audio and requires no additional audio driver.
+You'll need macOS 14.2 or later and Xcode Command Line Tools with Swift, Clang and the macOS 26 SDK or newer. Building from source also requires stable Rust with Cargo and rustup for the pairing library. These tools are unnecessary for the downloaded app. Pairtone has been tested on Apple silicon. It uses Core Audio and requires no additional audio driver.
 
 ```sh
 git clone https://github.com/adhithyapandiri-a11y/Pairtone.git
 cd Pairtone
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
 ./build.sh ./Pairtone.app
 open ./Pairtone.app
 ```
@@ -92,13 +103,13 @@ Enable **Auto-sync** for your speaker. Pairtone waits for the stereo output to b
 
 Pairtone creates a private Core Audio aggregate device with two channels for the local Mac and two more if using Bluetooth. A stereo process tap captures system audio and excludes Pairtone itself. A delay line holds back one pair of output channels by up to 500 ms. The existing default output and Audio MIDI configuration are left in place.
 
-During calibration, a matched filter compares the microphone signal with alternating rising and falling sweeps. The app looks for consistent arrival times across multiple pairs. Microphone calibration runs locally in memory and is disabled while sharing. Pairtone stores speaker identifiers, delays, volume levels and mute settings in macOS preferences. It does not save recordings.
+During calibration, a matched filter compares the microphone signal with alternating rising and falling sweeps. The app looks for consistent arrival times across multiple pairs. Microphone calibration runs locally in memory. Bluetooth measurement runs before sharing. Group measurement runs while sharing and only when requested. Pairtone stores speaker identifiers, delays, volume levels and mute settings in macOS preferences. It does not save recordings.
 
 ### Network audio and privacy
 
-While **Start receiving** is active, Bonjour advertises the receiving Mac’s name on the local network. Pairtone uses a random 16-character code for that session, with TLS-PSK over TCP through Network.framework. Codes stay in memory. Only give a code to someone you trust. The receiver accepts one sender at a time.
+While **Start receiving** is active, Bonjour advertises the receiving Mac’s name on the local network. Pairtone uses a temporary four-digit code with the RustCrypto SPAKE2 library. The apps exchange pairing messages over TCP, derive separate send and receive keys with HKDF and use CryptoKit AES-GCM to authenticate and encrypt each record. Audio starts only after both sides have confirmed their keys. Codes stay in memory. Only give a code to someone you trust. The receiver accepts one sender at a time.
 
-Sharing sends all captured system playback, including alerts, calls and other private audio, to the paired receivers. The audio travels directly over the local network. The receiver needs neither microphone nor system capture access. Pairtone exchanges clock probes, filters high round trips and schedules time-stamped 16-bit stereo PCM against the receiving speaker’s hardware clock. The shared 240 ms buffer is added to local playback too. Each receiver can shift playback by ±150 ms. Late blocks expire. The clock estimate compensates for drift, while microphone-based acoustic measurement currently covers Bluetooth only.
+Sharing sends all captured system playback, including alerts, calls and other private audio, to the paired receivers. The audio travels directly over the local network. The receiver needs neither microphone nor system capture access. Pairtone exchanges clock probes, filters high round trips and schedules time-stamped 16-bit stereo PCM against the receiving speaker’s hardware clock. The shared 240 ms buffer is added to local playback too. Each receiver can shift playback by ±150 ms. Late blocks expire. Clock probes continue during playback. The optional acoustic test corrects the remaining timing difference at the sender’s microphone.
 
 At 48 kHz, allow about 1.54 Mbit/s per receiving Mac before overhead. Wi-Fi delays or a sleeping Mac can interrupt playback. Added latency makes this mode best for music.
 
@@ -111,4 +122,4 @@ At 48 kHz, allow about 1.54 Mbit/s per receiving Mac before overhead. Wi-Fi dela
 
 ## Tests
 
-The build runs `AutoTests.swift` for volume key decoding, mixer settings and reconnect behavior and `Tests.mm` for stereo routing and simulated acoustic measurements. These cover positive and negative delays, reflections, noise, unequal speaker levels, volume ramps, mute, silence and missing output. The audio tests also simulate synchronized playback with differing sample rates, clock offsets and Bluetooth delays. `LinkTests.swift` runs the sender and receiver over encrypted loopback connections using a simulated speaker. It checks rejection of an incorrect code, clock estimation, frame delivery, mute, gain, stop and fresh pairing codes after restart. These tests do not prove acoustic alignment across real Macs.
+The build runs `AutoTests.swift` for volume key decoding, mixer settings and reconnect behavior and `Tests.mm` for stereo routing and simulated acoustic measurements. These cover positive and negative delays, reflections, noise, unequal speaker levels, volume ramps, mute, silence and missing output. The audio tests also simulate synchronized playback with differing sample rates, clock offsets and Bluetooth delays. `LinkTests.swift` runs the sender and receiver over encrypted loopback connections using a simulated speaker. It checks rejection of an incorrect code, clock estimation, frame delivery, mute, gain, stop, fresh pairing codes, correction rollback and targeted sweeps across four simultaneous receivers. These tests do not prove acoustic alignment across real Macs.

@@ -5,14 +5,14 @@
 <key>CFBundleDisplayName</key><string>Pairtone</string>
 <key>CFBundleExecutable</key><string>Pairtone</string>
 <key>CFBundleIdentifier</key><string>local.pairtone.mac</string>
-<key>CFBundleVersion</key><string>9</string>
-<key>CFBundleShortVersionString</key><string>2.0.1</string>
+<key>CFBundleVersion</key><string>10</string>
+<key>CFBundleShortVersionString</key><string>2.1.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>Pairtone</string>
 <key>LSMinimumSystemVersion</key><string>14.2</string>
 <key>LSUIElement</key><true/>
-<key>NSMicrophoneUsageDescription</key><string>Pairtone listens for short test tones from your two speakers during calibration. No recording is saved.</string>
+<key>NSMicrophoneUsageDescription</key><string>Pairtone listens for short test tones from your speakers and paired Macs during calibration. No recording is saved.</string>
 <key>NSAudioCaptureUsageDescription</key><string>Pairtone routes system audio to your two speakers with separate delays. While sharing, paired Macs also receive system audio. Audio is never saved.</string>
 <key>NSLocalNetworkUsageDescription</key><string>Find nearby Macs and send or receive audio on your local network when you pair them in Pairtone.</string>
-<key>NSBonjourServices</key><array><string>_pairtone2._tcp</string></array>
+<key>NSBonjourServices</key><array><string>_pairtone3._tcp</string></array>
 </dict></plist>

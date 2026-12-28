@@ -22,6 +22,8 @@ extension PTOutput:Speaker {}
 final class Receiver {
     private let speaker:Speaker
     private var listener:NWListener?
+    private var attempts=0
+    private var expiry:DispatchWorkItem?
     private var link:Link?
     private var probe:DispatchSourceTimer?
     private var fit=ClockFit()
@@ -38,8 +40,16 @@ final class Receiver {
     func start(_ name:String,_ code:String,localTest:Bool=false) {
         stop()
         do {
-            let server=try NWListener(using:parameters(code,localTest:localTest))
+            let server=try NWListener(using:parameters(localTest:localTest))
             listener=server
+            attempts=0
+            let timeout=DispatchWorkItem{ [weak self,weak server] in
+                guard let self,let server,self.listener===server,!self.paired else{return}
+                self.stop()
+                self.status(.stopped,"Code expired. Start again for a fresh code.")
+            }
+            expiry=timeout
+            transport.asyncAfter(deadline:.now()+120,execute:timeout)
             if !localTest {server.service=NWListener.Service(name:name,type:service)}
             server.stateUpdateHandler={ [weak self,weak server] state in
                 guard let self,let server,self.listener===server else{return}
@@ -57,7 +67,7 @@ final class Receiver {
             }
             server.newConnectionHandler={ [weak self,weak server] socket in
                 guard let self,let server,self.listener===server,self.link==nil else{socket.cancel();return}
-                self.accept(Link(socket))
+                self.accept(Link(socket,code:code,sender:false))
             }
             server.start(queue:transport)
         } catch {status(.stopped,"Couldn’t start the receiver. Check Local Network access.")}
@@ -67,6 +77,7 @@ final class Receiver {
         peer.opened={ [weak self] in
             guard let self else{return}
             self.paired=true
+            self.expiry?.cancel()
             self.status(.pairing,"Measuring Wi-Fi timing…")
             let t=DispatchSource.makeTimerSource(queue:transport)
             self.probe=t
@@ -82,7 +93,11 @@ final class Receiver {
                 self.stop()
                 self.status(.stopped,why+" Start again for a new code.")
             }else{
-                self.status(.ready,"Pairing failed. Check the code and try again.")
+                self.attempts+=1
+                if self.attempts>=3 {
+                    self.stop()
+                    self.status(.stopped,"Three failed attempts. Start again for a new code.")
+                }else{self.status(.ready,"Pairing failed. Check the code and try again.")}
             }
         }
         peer.start()
@@ -140,6 +155,8 @@ final class Receiver {
         }
     }
     func stop(){
+        expiry?.cancel()
+        expiry=nil
         listener?.cancel()
         listener=nil
         probe?.cancel()
@@ -172,6 +189,7 @@ final class ReceiverModel:ObservableObject {
     }()
     private let receiver=Receiver()
     private var activity:NSObjectProtocol?
+    private var session=UUID()
     var onChange:()->Void={}
     var active:Bool {state.active}
 
@@ -179,15 +197,16 @@ final class ReceiverModel:ObservableObject {
         guard !active else{return}
         state = .starting
         detail="Allow local network access if macOS asks."
+        session=UUID()
         code=PairCode.random()
         activity=ProcessInfo.processInfo.beginActivity(options:.userInitiatedAllowingIdleSystemSleep,
                                                         reason:"Receive stereo playback")
         onChange()
-        transport.async{[weak self,receiver,name,code] in
+        transport.async{[weak self,receiver,name,code,session] in
             receiver.status={ [weak self] state,detail in
                 DispatchQueue.main.async {
                     // Ignore queued updates from a previous session after a restart.
-                    guard let self,self.active,self.code==code else{return}
+                    guard let self,self.active,self.session==session else{return}
                     self.state=state
                     self.detail=detail
                     if !state.active {self.release()}

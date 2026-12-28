@@ -1,9 +1,8 @@
 import Foundation
 import Network
-import Security
 import CryptoKit
 
-let service = "_pairtone2._tcp"
+let service = "_pairtone3._tcp"
 let transport = DispatchQueue(label:"local.pairtone.link",qos:.userInitiated)
 private let scale:Double = {
     var tb=mach_timebase_info_data_t()
@@ -13,30 +12,17 @@ private let scale:Double = {
 func nowSeconds()->Double {Double(mach_absolute_time())*scale}
 
 enum PairCode {
-    static let alphabet="ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-    static func random()->String {String((0..<16).map{_ in alphabet.randomElement()!})}
+    static func random()->String {String(format:"%04d",Int.random(in:0...9999))}
     static func clean(_ text:String)->String {
-        String(text.uppercased().filter{alphabet.contains($0)}.prefix(16))
+        String(text.filter{$0.isASCII && $0.isNumber}.prefix(4))
     }
-    static func display(_ code:String)->String {
-        stride(from:0,to:code.count,by:4).map{String(code.dropFirst($0).prefix(4))}.joined(separator:" ")
-    }
+    static func valid(_ text:String)->Bool {text.count==4 && text==clean(text)}
 }
 
-// Use Network.framework's authenticated TLS transport. Never advertise the
-// secret in the Bonjour name or TXT record, log it, or write it to disk.
-func parameters(_ code:String,localTest:Bool=false)->NWParameters {
-    let tls=NWProtocolTLS.Options()
-    let key=Data(SHA256.hash(data:Data(code.utf8))).withUnsafeBytes {DispatchData(bytes:$0)}
-    let tag=Data("Pairtone2".utf8).withUnsafeBytes {DispatchData(bytes:$0)}
-    let options=tls.securityProtocolOptions
-    sec_protocol_options_add_pre_shared_key(options,key as __DispatchData,tag as __DispatchData)
-    sec_protocol_options_append_tls_ciphersuite(options,tls_ciphersuite_t(rawValue:UInt16(TLS_PSK_WITH_AES_128_GCM_SHA256))!)
-    sec_protocol_options_set_min_tls_protocol_version(options,.TLSv12)
-    sec_protocol_options_set_max_tls_protocol_version(options,.TLSv12)
+func parameters(localTest:Bool=false)->NWParameters {
     let tcp=NWProtocolTCP.Options()
     tcp.noDelay=true
-    let p=NWParameters(tls:tls,tcp:tcp)
+    let p=NWParameters(tls:nil,tcp:tcp)
     p.acceptLocalOnly=true
     if localTest {p.requiredInterfaceType = .loopback}
     return p
@@ -74,8 +60,60 @@ struct ClockFit {
 
 enum Kind:UInt8 {case ping=1,pong,format,audio,paused,ready}
 
-// All connection state belongs to transport. One 3-byte length/type header
-// per message. Bound receive sizes and outstanding sends even on a stalled peer.
+// The PIN is used only by SPAKE2. Establish fresh directional keys for
+// every TCP connection. The first authenticated record confirms the key.
+private final class Pairing {
+    private var handle:UnsafeMutableRawPointer?
+    private let sender:Bool
+    private(set) var hello=Data()
+    private var tx:SymmetricKey?
+    private var rx:SymmetricKey?
+    private var sent:UInt64=0,received:UInt64=0
+
+    init(_ code:String,sender:Bool){
+        self.sender=sender
+        guard PairCode.valid(code) else{return}
+        var msg=[UInt8](repeating:0,count:33)
+        handle=pt_pair_begin(sender,Array(code.utf8),&msg)
+        if handle != nil {hello=Data(msg)}
+    }
+    deinit {if let handle {pt_pair_cancel(handle)}}
+    func finish(_ message:Data)->Bool {
+        guard let handle,message.count==33 else{return false}
+        self.handle=nil
+        var secret=[UInt8](repeating:0,count:32)
+        guard pt_pair_finish(handle,Array(message),&secret) else{return false}
+        let key=SymmetricKey(data:secret)
+        func derive(_ sending:Bool)->SymmetricKey {
+            HKDF<SHA256>.deriveKey(inputKeyMaterial:key,salt:Data("Pairtone/3".utf8),
+                info:Data((sending ? "send":"receive").utf8),outputByteCount:32)
+        }
+        tx=derive(sender)
+        rx=derive(!sender)
+        return true
+    }
+    private func nonce(_ n:UInt64)throws->AES.GCM.Nonce {
+        var data=Data(repeating:0,count:4)
+        withUnsafeBytes(of:n.bigEndian){data.append(contentsOf:$0)}
+        return try AES.GCM.Nonce(data:data)
+    }
+    func seal(_ data:Data)->Data? {
+        guard let tx,sent<UInt64.max,
+              let box=try? AES.GCM.seal(data,using:tx,nonce:nonce(sent)) else{return nil}
+        sent+=1
+        return box.ciphertext+box.tag
+    }
+    func open(_ data:Data)->Data? {
+        guard let rx,received<UInt64.max,data.count>=17,
+              let box=try? AES.GCM.SealedBox(nonce:nonce(received),ciphertext:data.dropLast(16),tag:data.suffix(16)),
+              let plain=try? AES.GCM.open(box,using:rx) else{return nil}
+        received+=1
+        return plain
+    }
+}
+
+// All state runs on transport. The two-byte length only bounds framing.
+// Until both sides prove possession of their keys no messages reach the app.
 final class Link {
     let connection:NWConnection
     var opened:()->Void={}
@@ -86,16 +124,25 @@ final class Link {
     private var last=nowSeconds()
     private var established=false
     private var watchdog:DispatchSourceTimer?
-    init(_ connection:NWConnection){self.connection=connection}
+    private let pairing:Pairing
+    private let failure="Pairing failed. Check the four digits and try again."
+    init(_ connection:NWConnection,code:String,sender:Bool){
+        self.connection=connection
+        pairing=Pairing(code,sender:sender)
+    }
     func start(){
         connection.stateUpdateHandler={ [weak self] state in
             guard let self,!self.done else{return}
             switch state {
             case .ready:
-                self.established=true
-                self.last=nowSeconds()
-                self.opened()
-                self.readHeader()
+                guard self.pairing.hello.count==33 else{self.end(self.failure);return}
+                self.write(self.pairing.hello)
+                self.read(33){[weak self] hello in
+                    guard let self else{return}
+                    guard self.pairing.finish(hello) else{self.end(self.failure);return}
+                    self.record(Data([0]))
+                    self.readHeader()
+                }
             case .failed,.cancelled:
                 self.end(self.established ? "Connection closed." : "Couldn’t pair. Check the code and Wi-Fi.")
             default:break
@@ -122,8 +169,13 @@ final class Link {
         guard !done,established else{return}
         if pending>=24 && kind == .audio {return}
         guard pending<48,data.count<=4112 else{end("Network stalled.");return}
-        var frame=Data([kind.rawValue,UInt8(data.count>>8),UInt8(truncatingIfNeeded:data.count)])
-        frame.append(data)
+        record(Data([kind.rawValue])+data)
+    }
+    private func record(_ plain:Data){
+        guard let box=pairing.seal(plain) else{end(failure);return}
+        write(Data([UInt8(box.count>>8),UInt8(truncatingIfNeeded:box.count)])+box)
+    }
+    private func write(_ frame:Data){
         pending+=1
         connection.send(content:frame,completion:.contentProcessed{[weak self] error in
             self?.pending-=1
@@ -140,15 +192,23 @@ final class Link {
     }
     private func readHeader(){
         guard !done else{return}
-        read(3){[weak self] bytes in
+        read(2){[weak self] bytes in
             guard let self else{return}
-            let header=Array(bytes)
-            let size=Int(header[1])*256+Int(header[2])
-            guard let kind=Kind(rawValue:header[0]),size<=4112 else{self.end("Incompatible receiver.");return}
-            if size==0 {self.message(kind,Data());self.readHeader();return}
+            let size=Int(bytes.first!)*256+Int(bytes.last!)
+            guard (17...4129).contains(size) else{self.end("Incompatible Pairtone version.");return}
             self.read(size){[weak self] data in
-                self?.message(kind,data)
-                self?.readHeader()
+                guard let self else{return}
+                guard let plain=self.pairing.open(data),let tag=plain.first else{
+                    self.end(self.established ? "Invalid audio data.":self.failure);return
+                }
+                if !self.established {
+                    guard plain==Data([0]) else{self.end(self.failure);return}
+                    self.established=true
+                    self.opened()
+                }else if let kind=Kind(rawValue:tag){
+                    self.message(kind,Data(plain.dropFirst()))
+                }else{self.end("Incompatible Pairtone version.");return}
+                self.readHeader()
             }
         }
     }

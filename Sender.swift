@@ -9,6 +9,7 @@ struct Room: Identifiable {
     var level=70
     var muted=false
     var trim=0
+    var checkedGap:Double?
     var levelGain:Double {muted ? 0 : Double(level)/100}
 }
 
@@ -19,13 +20,15 @@ final class SenderHub {
         init(_ room:Room,_ link:Link){self.room=room;self.link=link}
     }
     private var peers:[UUID:Peer]=[:]
+    private var slots:[UUID]=[]
+    func setSlots(_ ids:[UUID]) {slots=ids}
     private var feed:PTFeed?
     private var timer:DispatchSourceTimer?
     private var master=0.0
     var joined:(UUID)->Void={_ in}
     var left:(UUID,String)->Void={_,_ in}
-    func add(_ room:Room,_ socket:NWConnection){
-        let link=Link(socket)
+    func add(_ room:Room,_ socket:NWConnection,code:String){
+        let link=Link(socket,code:code,sender:true)
         let peer=Peer(room,link)
         peers[room.id]=peer
         link.closed={ [weak self] reason in
@@ -86,17 +89,20 @@ final class SenderHub {
     }
     private func drain(){
         guard let feed else{return}
-        while let data=feed.take(){broadcast(data)}
+        var target:UInt8=0
+        while let data=feed.take(&target){broadcast(data,target:Int(target))}
     }
-    func broadcast(_ data:Data){
+    func broadcast(_ data:Data,target:Int=0){
         guard feed != nil,data.number()>nowSeconds()-0.1 else{return}
         for p in Array(peers.values) where p.room.ready {
             var frame=data
-            if master==0 || p.room.levelGain==0 {frame.resetBytes(in:16..<frame.count)}
+            let selected=target==0 || (slots.indices.contains(target-1) && slots[target-1]==p.room.id)
+            if !selected || master==0 || p.room.levelGain==0 {frame.resetBytes(in:16..<frame.count)}
             p.link.send(.audio,frame)
         }
     }
     func finish(){
+        slots=[]
         route(nil,gain:0)
         for p in Array(peers.values){p.link.end("")}
     }
@@ -119,6 +125,41 @@ final class Rooms: ObservableObject {
     private let hub=SenderHub()
     private var browser:NWBrowser?
     var empty:()->Void={}
+    var lostPeer:()->Void={}
+    private var before:[Room]=[]
+    var groupActive:Bool {!before.isEmpty}
+    var canMeasure:Bool {
+        live && !members.isEmpty && members.allSatisfy{$0.ready && $0.levelGain>0}
+    }
+    func beginCheck(){
+        before=members
+        let order=members.map{$0.id}
+        transport.async{[hub] in hub.setSlots(order)}
+        for var room in before {
+            room.trim=0
+            room.checkedGap=nil
+            update(room)
+        }
+    }
+    func applyCheck(_ gaps:[Double])->Bool {
+        guard canMeasure,members.map({$0.id})==before.map({$0.id}),
+              let trims=GroupResult.trims(gaps,expected:members.count) else{return false}
+        for (var room,trim) in zip(members,trims){
+            room.trim=trim
+            update(room)
+        }
+        return true
+    }
+    func finishCheck(_ verified:[Double]?){
+        guard groupActive else{return}
+        if let verified,verified.count==members.count {
+            for i in members.indices {members[i].checkedGap=verified[i]}
+        }else{
+            for old in before {update(old)}
+        }
+        before=[]
+        transport.async{[hub] in hub.setSlots([])}
+    }
     var available:Bool {members.contains{$0.ready}}
     init(){
         hub.joined={ [weak self] id in
@@ -132,6 +173,7 @@ final class Rooms: ObservableObject {
             DispatchQueue.main.async {
                 guard let self,self.members.contains(where:{$0.id==id}) else{return}
                 self.members.removeAll{$0.id==id}
+                if self.groupActive {self.lostPeer()}
                 self.notice=why
                 if !self.available && self.live {self.empty()}
             }
@@ -170,17 +212,19 @@ final class Rooms: ObservableObject {
         scan.start(queue:.main)
     }
     func pair(_ target:Destination,_ code:String){
-        guard code.count==16,members.count<4,!members.contains(where:{$0.name==target.name}) else{return}
+        guard !groupActive,PairCode.valid(code),members.count<4,!members.contains(where:{$0.name==target.name}) else{return}
         let room=Room(id:UUID(),name:target.name)
         members.append(room)
         notice=""
         transport.async { [hub] in
-            hub.add(room,NWConnection(to:target.address,using:parameters(code)))
+            hub.add(room,NWConnection(to:target.address,using:parameters()),code:code)
         }
     }
     func update(_ room:Room){
         guard let i=members.firstIndex(where:{$0.id==room.id}) else{return}
-        members[i]=room
+        var next=room
+        if !groupActive && room.trim != members[i].trim {next.checkedGap=nil}
+        members[i]=next
         transport.async{[hub] in hub.update(room)}
     }
     func remove(_ id:UUID){transport.async{[hub] in hub.remove(id)}}
@@ -192,10 +236,28 @@ final class Rooms: ObservableObject {
     func finish(){
         browse(false)
         live=false
+        before=[]
         members=[]
         notice=""
         target=""
         code=""
         transport.sync{[hub] in hub.finish()}
+    }
+}
+
+enum GroupResult {
+    static func trims(_ gaps:[Double],expected:Int)->[Int]? {
+        guard (1...4).contains(expected),gaps.count==expected,
+              gaps.allSatisfy({$0.isFinite && abs($0)<=150}) else{return nil}
+        return gaps.map{Int(-$0.rounded())}
+    }
+    static func spread(_ gaps:[Double])->Double {
+        // Include the sender at zero. Two peers on opposite sides of it
+        // must also be within the verification tolerance of each other.
+        max(0,gaps.max() ?? 0)-min(0,gaps.min() ?? 0)
+    }
+    static func verified(_ gaps:[Double],expected:Int)->Bool {
+        (1...4).contains(expected) && gaps.count==expected &&
+            gaps.allSatisfy{$0.isFinite} && spread(gaps)<=6
     }
 }

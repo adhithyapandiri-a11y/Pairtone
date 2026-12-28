@@ -3,6 +3,67 @@
 #include <cassert>
 #include <cstdio>
 int main(){
+    // Exercise the audio callback, its Wi-Fi channel tags, the shared buffer
+    // and the microphone estimator together. No test sounds leave this process.
+    for(int rate:{44100,48000})for(int peers=1;peers<=4;peers++){
+        const int mic=48000;
+        const double correction=peers%2 ? 0:.184;
+        const double lag=relay::leadTime+correction;
+        std::vector<double> gaps={.0215,-.0373,.1281,-.1424};
+        auto simulate=[&](int missing,bool verify){
+            auto player=std::make_unique<Player>(rate);
+            auto net=std::make_unique<relay::Feed>();
+            net->enable(true);net->silent=false;
+            player->feed=net.get();
+            player->gain=1;player->groupToken=8+peers;
+            player->desired=frames(correction,rate);
+            player->delay.reset(player->desired);
+            player->buffer.reset(frames(relay::leadTime,rate));
+            float laptop[1024]{},bluetooth[1024]{},input[1024]{};
+            AudioBufferList src={1,{{2,sizeof(input),input}}};
+            struct Outputs {UInt32 count; AudioBuffer buf[2];} dest={2,{{2,sizeof(laptop),laptop},{2,sizeof(bluetooth),bluetooth}}};
+            Samples recording(frames(pt::group::length(peers,lag),mic));
+            auto add=[&](double t,float sample){
+                int j=frames(.044+t,mic);
+                if(j>=0 && j+600<int(recording.size())){
+                    recording[j]+=sample;
+                    recording[j+600]+=sample*.24;
+                }
+            };
+            for(int pos=0;pos<frames(pt::group::length(peers,lag),rate);pos+=512){
+                player->render(&src,reinterpret_cast<AudioBufferList*>(&dest),100+double(pos)/rate);
+                for(int i=0;i<512;i++){
+                    assert(bluetooth[2*i]==0);
+                    add(double(pos+i)/rate,laptop[2*i]*.27);
+                }
+                while(auto b=net->next()){
+                    int target=net->targets[net->tail.load()%relay::Queue::depth];
+                    assert(target<=peers);
+                    if(target && target!=missing)for(unsigned j=0;j<b->count;j++){
+                        double gap=gaps[target-1];
+                        if(verify)gap-=std::round(1000*gap)/1000;
+                        add(b->when-100+j/double(rate)+gap,b->pcm[j][0]/32768.f*.15f);
+                    }
+                    net->pop();
+                }
+            }
+            std::mt19937 rng(321);
+            std::normal_distribution<float> noise(0,.0003);
+            for(auto& sample:recording)sample+=noise(rng);
+            return pt::group::analyzeGroup(recording,mic,peers,lag);
+        };
+        auto first=simulate(-1,false);
+        auto check=simulate(-1,true);
+        for(int i=0;i<peers;i++){
+            assert(std::abs(first[i]-gaps[i]*1000)<.15);
+            assert(std::abs(check[i])<.65);
+        }
+        bool rejected=false;
+        try{simulate(peers,false);}catch(const std::runtime_error&){rejected=true;}
+        assert(rejected);
+    }
+    puts("PASS: acoustic group simulation for 1–4 peers, local reference, Bluetooth isolation, missing Mac and second pass.");
+
     for(int sr:{44100,48000}){
         for(double ms:{-334.,-128.,0.,3.2,108.,225.4,382.,489.}){
             Probe probe(sr);

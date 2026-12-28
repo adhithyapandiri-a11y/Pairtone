@@ -4,7 +4,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface PTFeed : NSObject
 - (void)setSharing:(BOOL)enabled;
 - (void)setSilent:(BOOL)silent;
-- (NSData * _Nullable)take;
+- (NSData * _Nullable)take:(uint8_t *)target;
 @end
 
 @interface PTOutput : NSObject

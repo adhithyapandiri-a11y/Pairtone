@@ -24,12 +24,15 @@ final class Model: ObservableObject {
     private var shareAfterOpen=false
     func startSharing(){
         guard mode == .send,!listener.active,rooms.available,!busy else{return}
+        error=""
+        result=""
         skipCheck()
         if active {rooms.share(engine.feed,mix);return}
         shareAfterOpen=true
         start(calibrate:false)
     }
     func stopSharing(){
+        result=""
         shareAfterOpen=false
         rooms.share(nil,mix)
         // Keep local volume under Pairtone control if Wi-Fi drops. Releasing
@@ -103,6 +106,7 @@ final class Model: ObservableObject {
     var showCountdown: () -> Void = {}
     func configure() {
         listener.onChange={ [weak self] in self?.onChange() }
+        rooms.lostPeer={ [weak self] in self?.cancel() }
         rooms.empty={ [weak self] in self?.stopSharing() }
         keys.onKey = { [weak self] key in self?.adjustMaster(key) }
         useKeys=prefs.object(forKey:"useVolumeKeys") as? Bool ?? true
@@ -159,7 +163,7 @@ final class Model: ObservableObject {
         shareAfterOpen=false
         listener.stop()
         rooms.finish()
-        if stage==3 || stage==4 {cancel()}
+        if stage==3 || stage==4 || checkingGroup {cancel()}
         if active && !busy {stop()}
         policy.disconnected()
         countdown=0
@@ -341,8 +345,91 @@ final class Model: ObservableObject {
             }
         }
     }
+    private var checkID=UUID()
+    var checkingGroup:Bool { (6...8).contains(stage) }
+    var groupTitle:String {
+        if cancelling {return "Cancelling…"}
+        switch stage {
+        case 6:return "Waiting for microphone…"
+        case 7:return "Measuring all Macs…"
+        case 8:return "Checking the correction…"
+        default:return "Measure all Macs"
+        }
+    }
+    func measureGroup(){
+        guard mode == .send,active,!busy,rooms.live,!sleeping else{return}
+        error=""
+        result=""
+        guard rooms.canMeasure,mix.gain(.mac)>0 else{
+            error="Wait for pairing and unmute the master, this Mac and all receiving Macs."
+            return
+        }
+        guard !engine.hasAudio(),!PTEngine.microphoneBusy() else{
+            error="Pause playback and close other microphone apps before measuring."
+            return
+        }
+        cancelling=false
+        let id=UUID()
+        checkID=id
+        let peers=rooms.members.map{$0.id}
+        stage=6
+        AVCaptureDevice.requestAccess(for:.audio){[weak self] granted in
+            DispatchQueue.main.async {
+                guard let self,self.checkID==id,self.stage==6 else{return}
+                guard granted else{
+                    self.finishGroup("Allow microphone access for Pairtone in Privacy & Security.")
+                    return
+                }
+                guard self.rooms.canMeasure,self.rooms.members.map({$0.id})==peers,
+                      !self.sleeping,self.engine.healthy(),!self.engine.hasAudio() else{
+                    self.finishGroup("Playback or the group changed. Pause audio and try again.")
+                    return
+                }
+                self.rooms.beginCheck()
+                self.engine.prepareGroup()
+                self.groupPass(peers.count,verify:false)
+            }
+        }
+    }
+    private func groupPass(_ count:Int,verify:Bool){
+        stage=verify ? 8 : 7
+        queue.async {
+            let issue=self.engine.groupPass(Int32(count))
+            let gaps=self.engine.gaps().map{$0.doubleValue}
+            DispatchQueue.main.async {
+                guard !self.cancelling,!self.sleeping,self.rooms.canMeasure,
+                      self.rooms.members.count==count else{
+                    self.finishGroup("Measurement interrupted. Previous timing restored.")
+                    return
+                }
+                if let issue {self.finishGroup(issue+" Previous timing restored.");return}
+                if verify {
+                    guard GroupResult.verified(gaps,expected:count) else{
+                        self.finishGroup("The check exceeded 6 ms. Previous timing restored.")
+                        return
+                    }
+                    self.finishGroup(nil,gaps)
+                }else if self.rooms.applyCheck(gaps) {
+                    self.groupPass(count,verify:true)
+                }else{
+                    self.finishGroup("Correction exceeds 150 ms. Previous timing restored.")
+                }
+            }
+        }
+    }
+    private func finishGroup(_ issue:String?,_ gaps:[Double]?=nil){
+        rooms.finishCheck(gaps)
+        error=issue ?? ""
+        if let gaps {
+            result=String(format:"Largest gap at this Mac’s microphone · %.1f ms",GroupResult.spread(gaps))
+        }
+        cancelling=false
+        stage=0
+        if sleeping && active {stop()}
+    }
     func cancel(){
-        guard stage == 3 || stage == 4 else{return}
+        if stage==6 {checkID=UUID();finishGroup("Measurement cancelled.");return}
+        guard stage == 3 || stage == 4 || checkingGroup else{return}
         cancelling = true
         engine.cancel()
     }
@@ -371,7 +458,7 @@ final class Model: ObservableObject {
         listener.stop()
         rooms.finish()
         _=keys.sync(active:false,busy:false,wanted:false)
-        if stage == 3 || stage == 4 {engine.cancel()}
+        if stage == 3 || stage == 4 || checkingGroup {engine.cancel()}
         queue.sync {engine.stop()}
     }
 }

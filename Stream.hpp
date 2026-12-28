@@ -58,8 +58,10 @@ struct Feed : Queue {
     std::atomic<unsigned> epoch{0}; // odd while sharing
     std::atomic<bool> silent{true};
     std::array<unsigned,depth> tags{};
+    // Kept off the wire. Zero is normal playback, 1...4 are calibration slots.
+    std::array<uint8_t,depth> targets{};
     void enable(bool share){if(bool(epoch.load()&1)!=share)++epoch;}
-    void put(double when,double rate,unsigned count,auto read){
+    void put(double when,double rate,unsigned count,auto read,uint8_t target=0){
         const unsigned tag=epoch.load();
         if(!(tag&1))return;
         bool muted=silent.load();
@@ -74,6 +76,7 @@ struct Feed : Queue {
                 b->pcm[j][c]=int16_t(std::clamp(v,-1.f,1.f)*32767.f);
             }
             tags[head.load()%depth]=tag;
+            targets[head.load()%depth]=target;
             i+=b->count;
             publish();
         }

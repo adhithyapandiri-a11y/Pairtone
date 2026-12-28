@@ -4,7 +4,7 @@
 #import <CoreAudio/AudioHardwareTapping.h>
 #import <CoreAudio/CATapDescription.h>
 #import <unistd.h>
-#include "Signal.hpp"
+#include "Group.hpp"
 #include <chrono>
 #include <thread>
 #include <memory>
@@ -85,6 +85,8 @@ struct Player {
     std::atomic<int> desired{0}, request{0}, completed{0}, ticks{0}, signal{0};
     std::atomic<bool> bad{false}, measuring{false};
     int serial=0, frame=0, testDelay=0;
+    std::atomic<int> groupToken{0};
+    int token=0,cursor=0;
     float gain=0;
     Player(double r):rate(r),probe(r){}
     void render(const AudioBufferList* input,AudioBufferList* output,double time=0){
@@ -103,17 +105,34 @@ struct Player {
         delay.aim(correction);
         bool live=!test && feed && (feed->epoch.load()&1);
         buffer.aim(live?frames(relay::leadTime,rate):0);
+        int command=groupToken.load();
+        if(command!=token){cursor=0;token=command;}
+        int peers=command&7;
         if(live && time>0){
             double when=time+latency+relay::leadTime+std::max(0,correction)/rate;
-            feed->put(when,rate,n,[&](int i,int c){
-                return inputs==2 && i<available?src[c][i]:0.f;
-            });
+            if(peers){
+                // Only the selected receiver gets the downward sweep.
+                for(int i=0;i<n;i+=relay::capacity){
+                    int size=std::min(n-i,int(relay::capacity));
+                    int target=pt::group::channel(cursor+i,rate,peers);
+                    feed->put(when+i/rate,rate,size,[&](int j,int){
+                        return target ? pt::group::sample(probe,cursor+i+j,peers,target):0.f;
+                    },target);
+                }
+            }else{
+                feed->put(when,rate,n,[&](int i,int c){
+                    return inputs==2 && i<available?src[c][i]:0.f;
+                });
+            }
         }
         float peak=0;
         for(int i=0;i<n;i++){
             bool pass=!test && inputs==2 && i<available;
             float l=pass?src[0][i]:0,r=pass?src[1][i]:0;
             peak=std::max(peak,std::abs(l)+std::abs(r));
+            // Use the same buffer and timing path as real playback. Keep the
+            // Bluetooth speaker quiet so it cannot mask the local reference.
+            if(peers)l=r=pt::group::sample(probe,cursor+i,peers,0);
             buffer.push(l,r);
             delay.push(buffer.read(0,0),buffer.read(1,0));
             buffer.advance();
@@ -123,12 +142,14 @@ struct Player {
                 float level=volume[s].next();
                 for(int c=0;c<2;c++) {
                     float sample=test?tone:gain*delay.read(c,s);
+                    if(peers && s==1)sample=0;
                     dest[2*s+c][i]=std::clamp(sample*level,-1.f,1.f);
                 }
             }
             delay.advance();
             if(test && serial && frame<frames(seconds,rate) && ++frame>=frames(seconds,rate))completed=serial;
         }
+        if(peers)cursor+=n;
         if(peak>0.00005f)signal=ticks.load();
     }
 };
@@ -139,7 +160,7 @@ static OSStatus renderIO(ID,const AudioTimeStamp*,const AudioBufferList* input,c
 struct Capture {
     Samples data;
     std::atomic<int> written{0};
-    explicit Capture(double r):data(frames(seconds+2,r)){}
+    explicit Capture(double r,double span=seconds):data(frames(span+2,r)){}
 };
 static OSStatus captureIO(ID,const AudioTimeStamp*,const AudioBufferList* input,const AudioTimeStamp*,AudioBufferList*,const AudioTimeStamp*,void* ctx){
     auto& c=*static_cast<Capture*>(ctx);
@@ -215,6 +236,40 @@ struct Session {
         return stalls<5 && !player->bad && hz(local)==player->rate && (!remote || (hz(remote)==player->rate &&
             get<UInt32>(remote,kAudioDevicePropertyDeviceIsAlive))) && channels(group,out)==(remote?4:2) && channels(group,in)==2;
     }
+    unsigned groupSerial=0;
+    std::vector<double> gaps;
+    void groupPass(int peers){
+        gaps.clear();
+        if(peers<1 || peers>4 || !player->feed || !(player->feed->epoch.load()&1))
+            throw std::runtime_error("Start sharing with the Macs you want to measure.");
+        requireAudible(local);
+        ID mic=builtin(in);
+        double rate=hz(mic);
+        if(!mic || rate<32000 || channels(mic,in)<1)throw std::runtime_error("Built-in microphone unavailable.");
+        double lag=relay::leadTime+std::max(0,player->desired.load())/player->rate;
+        double span=pt::group::length(peers,lag);
+        Capture capture(rate,span);
+        IO recording;
+        recording.start(mic,captureIO,&capture);
+        for(int i=0;i<100 && !cancelled && !capture.written;i++)std::this_thread::sleep_for(10ms);
+        if(cancelled)throw std::runtime_error("Measurement cancelled.");
+        int begin=capture.written.load();
+        if(!begin)throw std::runtime_error("Check Microphone access in System Settings.");
+        int samples=frames(span,rate),ticks=player->ticks.load();
+        player->groupToken=int(((++groupSerial & 0xffff)<<3)|unsigned(peers));
+        for(int i=0;i<int((span+2)*100) && !cancelled;i++){
+            if(capture.written.load()>=begin+samples || !(player->feed->epoch.load()&1))break;
+            std::this_thread::sleep_for(10ms);
+        }
+        player->groupToken=0;
+        recording.stop();
+        if(cancelled)throw std::runtime_error("Measurement cancelled.");
+        if(player->ticks.load()==ticks || capture.written.load()<begin+samples || player->bad)
+            throw std::runtime_error("Audio stopped during measurement.");
+        requireAudible(local);
+        gaps=pt::group::analyzeGroup(Samples(capture.data.begin()+begin,capture.data.begin()+begin+samples),
+                                     rate,peers,lag);
+    }
     Result pass(ID mic){
         requireAudible(local); requireAudible(remote);
         double rate=hz(mic);
@@ -271,9 +326,10 @@ struct Session {
 - (relay::Feed*)pipe {return _pipe.get();}
 - (void)setSharing:(BOOL)enabled {_pipe->enable(enabled);}
 - (void)setSilent:(BOOL)silent {_pipe->silent=bool(silent);}
-- (NSData*)take {
+- (NSData*)take:(uint8_t*)target {
     auto b=_pipe->next();
     if(!b)return nil;
+    *target=_pipe->targets[_pipe->tail.load()%relay::Queue::depth];
     NSData* result=[NSData dataWithBytes:b length:b->size()];
     _pipe->pop();
     return result;
@@ -330,6 +386,17 @@ struct Session {
     int tick=p.signal.load();return tick>0 && p.ticks.load()-tick<60;
 }
 - (void)cancel{_cancelled=true;}
+- (void)prepareGroup{_cancelled=false;}
+- (NSString*)groupPass:(int)peers {
+    if(!_session)return @"Start sharing first.";
+    try{_session->groupPass(peers);return nil;}
+    catch(const std::exception& e){return [NSString stringWithUTF8String:e.what()];}
+}
+- (NSArray<NSNumber*>*)gaps {
+    NSMutableArray* result=[NSMutableArray array];
+    if(_session)for(double gap:_session->gaps)[result addObject:@(gap)];
+    return result;
+}
 - (NSString*)measure:(void (^)(int))phase{
     if(!_session)return @"Start playback first.";
     try{
