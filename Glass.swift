@@ -704,6 +704,24 @@ struct Content: View {
             Toggle(title,isOn:binding).labelsHidden().toggleStyle(.switch).controlSize(.small).tint(seafoam)
         }
     }
+    private var softwareUpdate: some View {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        return VStack(alignment:.leading,spacing:5) {
+            HStack {
+                Image(systemName:"arrow.down.circle").frame(width:20).foregroundStyle(soft)
+                Text("Pairtone " + version)
+                Spacer()
+                Button("Check for Updates…",action:m.checkForUpdates)
+                    .buttonStyle(.plain).foregroundStyle(seafoam)
+                    .disabled(!m.canCheckForUpdates || m.updateHint != nil)
+                    .help("Check GitHub for a signed update and choose when to install it.")
+            }
+            if let hint=m.updateHint {
+                Text(hint).font(.system(size:11.5)).foregroundStyle(soft)
+                    .fixedSize(horizontal:false,vertical:true)
+            }
+        }
+    }
     private var options:some View {
         VStack(spacing:10) {
             if !m.localOnly || m.pinned {
@@ -724,6 +742,7 @@ struct Content: View {
             if !m.loginIssue.isEmpty {
                 Button(m.loginIssue){SMAppService.openSystemSettingsLoginItems()}.foregroundStyle(amber).buttonStyle(.plain)
             }
+            softwareUpdate
             Divider().overlay(.white.opacity(0.15))
             HStack{
                 Button {

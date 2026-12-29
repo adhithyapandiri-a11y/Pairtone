@@ -5,8 +5,15 @@
 <key>CFBundleDisplayName</key><string>Pairtone</string>
 <key>CFBundleExecutable</key><string>Pairtone</string>
 <key>CFBundleIdentifier</key><string>local.pairtone.mac</string>
-<key>CFBundleVersion</key><string>15</string>
-<key>CFBundleShortVersionString</key><string>2.2.0</string>
+<key>CFBundleVersion</key><string>16</string>
+<key>CFBundleShortVersionString</key><string>2.2.1</string>
+<key>SUFeedURL</key><string>https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest/download/appcast.xml</string>
+<key>SUPublicEDKey</key><string>m7gJzj9CelgF5Ck71eaI7PgYnlaX/P408Htzs/2CTUs=</string>
+<key>SUEnableAutomaticChecks</key><false/>
+<key>SUAllowsAutomaticUpdates</key><false/>
+<key>SUVerifyUpdateBeforeExtraction</key><true/>
+<key>SURequireSignedFeed</key><true/>
+<key>SURequireFeedBundleIdentifier</key><true/>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>Pairtone</string>
 <key>LSMinimumSystemVersion</key><string>14.2</string>

@@ -2,6 +2,7 @@ import Cocoa
 import SwiftUI
 import AVFoundation
 import ServiceManagement
+import Sparkle
 
 enum PanelMode {case speakers,send,receive}
 
@@ -131,6 +132,16 @@ final class Model: ObservableObject {
     @Published var autoID = ""
     @Published var autoName = ""
     @Published var verify = true
+    @Published var canCheckForUpdates = false
+    var checkForUpdates: () -> Void = {}
+    var updateHint: String? {
+        if busy || countdown > 0 {return "Wait for speaker setup to finish before updating."}
+        if listener.active || rooms.live || rooms.inviting || !rooms.members.isEmpty {
+            return "Leave or end the room before updating."
+        }
+        if active && hasPlayback {return "Pause playback before updating."}
+        return nil
+    }
     @Published var login = false
     @Published var countdown = 0
     @Published var loginIssue = ""
@@ -609,6 +620,9 @@ private final class GlassHost: NSHostingView<Content> {
 
 final class AppDelegate:NSObject,NSApplicationDelegate {
     let model = Model()
+    private lazy var updates = SPUStandardUpdaterController(
+        startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil
+    )
     private lazy var feedback=FeedbackPanel()
     var status:NSStatusItem!
     fileprivate var window:GlassPanel!
@@ -621,6 +635,13 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification:Notification){
         let first = !UserDefaults.standard.bool(forKey:"configured.v2")
         model.configure()
+        updates.updater.publisher(for: \.canCheckForUpdates).assign(to: &model.$canCheckForUpdates)
+        model.checkForUpdates = { [weak self] in
+            guard let self, self.model.updateHint == nil, self.updates.updater.canCheckForUpdates else {return}
+            self.window.orderOut(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            self.updates.checkForUpdates(nil)
+        }
         if CommandLine.arguments.contains("--resume-local") {
             model.choose(OutputChoice.builtIn)
             model.scanOutputs()

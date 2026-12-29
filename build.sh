@@ -4,6 +4,7 @@ cd "$(dirname "$0")"
 target="${1:-../Pairtone.app}"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
+sparkle="$(./Packaging/sparkle.sh)"
 export MACOSX_DEPLOYMENT_TARGET=14.2
 export CARGO_TARGET_DIR="$PWD/Pairing/target"
 export RUSTFLAGS="--remap-path-prefix=$HOME=/home/build --remap-path-prefix=$PWD=/src"
@@ -29,9 +30,13 @@ for arch in arm64 x86_64; do
         swiftc -Xcc -DPAIRTONE_TEST "${common[@]}" "$tmp/TestEngine.o" "${objects[1]}" LinkTests.swift -o "$tmp/link-tests"
         "$tmp/link-tests"
     fi
-    swiftc "${common[@]}" "${objects[@]}" -O Glass.swift main.swift -o "$tmp/$arch"
+    swiftc "${common[@]}" "${objects[@]}" -F "$sparkle" -framework Sparkle \
+        -Xlinker -rpath -Xlinker '@executable_path/../Frameworks' -O Glass.swift main.swift -o "$tmp/$arch"
 done
 mkdir -p "$target/Contents/MacOS" "$target/Contents/Resources"
+mkdir -p "$target/Contents/Frameworks"
+ditto "$sparkle/Sparkle.framework" "$target/Contents/Frameworks/Sparkle.framework"
+cp "$sparkle/LICENSE" "$target/Contents/Resources/SparkleLicense.txt"
 cp Info.plist "$target/Contents/"
 cp ThirdPartyNotices.txt "$target/Contents/Resources/"
 binary="$target/Contents/MacOS/Pairtone"
@@ -39,4 +44,4 @@ lipo -create "$tmp/arm64" "$tmp/x86_64" -output "$binary"
 for arch in arm64 x86_64; do lipo "$binary" -verify_arch "$arch"; done
 ./icon.sh "$target" "$tmp"
 codesign --force --sign - --identifier local.pairtone.mac "$target"
-codesign --verify --strict --verbose=2 "$target"
+codesign --verify --deep --strict --all-architectures --verbose=2 "$target"

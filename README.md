@@ -1,8 +1,8 @@
-# Pairtone 2.2.0
+# Pairtone 2.2.1
 
 [Download Pairtone.dmg](https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest/download/Pairtone.dmg) · [ZIP](https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest/download/Pairtone.zip) · [Release notes](https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest)
 
-**Install 2.2.0 build 15 on every Mac, including any Mac running a 2.2 preview.** Earlier versions use a different pairing protocol. Install the same **Pairtone.app** on every Mac. The universal download works on Apple silicon and Intel Macs running macOS 14.2 or later. Open the DMG, drag Pairtone to Applications, eject the disk image, then open Pairtone from Applications. Click the waveform in the menu bar to change modes.
+**Install 2.2.1 build 16 on each Mac to get in-app updates.** Rooms remain compatible with 2.2.0. Macs running a 2.2 preview or an older protocol should upgrade before joining. Install the same **Pairtone.app** on every Mac. The universal download works on Apple silicon and Intel Macs running macOS 14.2 or later. Open the DMG, drag Pairtone to Applications, eject the disk image, then open Pairtone from Applications. Click the waveform in the menu bar to change modes.
 
 | Mode | What this Mac does |
 | --- | --- |
@@ -11,6 +11,14 @@
 | **Join** | Enters the host’s code, listens on built-in speakers and can share audio with permission. |
 
 The download is ad hoc signed and has no Apple notarization. macOS may block downloaded apps. You can also [build from source](#build-and-run). If upgrading from the first beta, quit both older apps before opening this version. Pairtone uses the previous sender’s saved speaker settings.
+
+## Update Pairtone
+
+**Coming from 2.2.0 or earlier?** Pause playback, leave any room and quit Pairtone. Drag the new app into Applications and choose **Replace**. You can keep your settings and speaker corrections.
+
+Starting in 2.2.1, open the waveform menu, choose **Speakers** and scroll to **Check for Updates…** under **Open at login**. Pause playback and finish any room or speaker setup first. If a newer version is available, choose **Install Update**, then **Install and Relaunch**. Run Pairtone from Applications so the updater can replace it there.
+
+Checks are manual. [Sparkle](https://sparkle-project.org/documentation/) contacts GitHub for the latest release when you check. Pairtone requires a signed feed for its bundle identifier and verifies the ZIP signature before extraction. Apple notarization is separate. macOS may ask for audio access again after an update.
 
 ## Use the on/off switch
 
@@ -64,7 +72,7 @@ rustup target add aarch64-apple-darwin x86_64-apple-darwin
 open ./Pairtone.app
 ```
 
-The build script runs the tests, combines the Intel and Apple silicon builds into one executable and signs the app with an ad hoc signature. Quit Pairtone before replacing a running build. macOS may request audio permissions again after a rebuild.
+The first build downloads Sparkle 2.11.1 from its GitHub release. The build checks the archive against a pinned SHA-256 digest and bundles the framework and its license. The build script runs the tests, combines the Intel and Apple silicon builds into one executable and signs the app with an ad hoc signature. Quit Pairtone before replacing a running build. macOS may request audio permissions again after a rebuild.
 
 ### Package the app
 
@@ -76,6 +84,18 @@ source .build/packaging/bin/activate
 python -m pip install dmgbuild==2.0.0
 ./package.sh .build/release
 ```
+
+### Publish an update
+
+Increase both version strings in `Info.plist` and use a higher numeric `CFBundleVersion` for every release. After packaging, the publisher runs the following on the Mac with the Pairtone signing key.
+
+```sh
+./Packaging/sign-release.sh .build/release
+```
+
+The script checks the Keychain account `local.pairtone.mac.updates` against the embedded public key, generates a signed feed and verifies the feed and ZIP. Keep the private key backed up securely. Never commit or upload it. Contributors can build and package without this key.
+
+Publish **Pairtone.dmg**, **Pairtone.zip**, **appcast.xml** and **SHA256SUMS.txt** together as assets of the latest stable GitHub release. Use the tag `v<CFBundleShortVersionString>`. The feed points to the ZIP for that tag. Keep the filenames and signed feed unchanged. Verify the [live feed](https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest/download/appcast.xml) matches the signed file before testing **Check for Updates…**.
 
 ## Measure a Bluetooth speaker
 
