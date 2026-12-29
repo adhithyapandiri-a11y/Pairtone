@@ -67,7 +67,12 @@ final class Model: ObservableObject {
     }
     @Published var offset = 0.0
     @Published private(set) var mix = Mix()
-    private var volumeKey:String { "mix." + selected }
+    private let masterKey="sharedMaster.v1"
+    private func loadMix(_ uid:String)->Mix {
+        Mix(profile:prefs.dictionary(forKey:"mix."+uid) as? [String:Int],
+            shared:prefs.dictionary(forKey:masterKey) as? [String:Int],
+            localOnly:uid==OutputChoice.builtIn)
+    }
     private func applyMix(){
         if rooms.live {rooms.share(engine.feed,mix)}
         engine.setMacGain(mix.gain(.mac), bluetoothGain:mix.gain(.bluetooth))
@@ -78,7 +83,8 @@ final class Model: ObservableObject {
         change(&next)
         mix=next
         applyMix()
-        prefs.set(next.saved,forKey:volumeKey)
+        prefs.set(next.sharedMaster,forKey:masterKey)
+        prefs.set(next.saved.filter{next.sharedMaster[$0.key]==nil},forKey:"mix."+selected)
         if !mix.canMeasure {skipCheck()}
     }
     func setLevel(_ fader:Fader, _ level:Int){
@@ -194,6 +200,63 @@ final class Model: ObservableObject {
         default: return saved ? "Measure again" : "Measure & sync"
         }
     }
+    @Published private(set) var scanStatus=""
+    private var scanID=0
+    func rescan(){
+        guard !busy,!sleeping else{return}
+        refresh()
+        scanID+=1
+        let id=scanID
+        scanStatus="Checking Bluetooth…"
+        // A newly connected device can take a moment to publish stereo audio.
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.65){[weak self] in
+            guard let self,self.scanID==id else{return}
+            self.refresh()
+            self.scanStatus=self.devices.isEmpty ? "No stereo Bluetooth output found" :
+                self.devices.count==1 ? "1 Bluetooth speaker found" : "\(self.devices.count) Bluetooth speakers found"
+            DispatchQueue.main.asyncAfter(deadline:.now()+2){[weak self] in
+                if self?.scanID==id {self?.scanStatus=""}
+            }
+        }
+    }
+    func addSpeaker(_ uid:String){
+        guard active,localOnly,mode == .speakers,!busy,!sleeping,!rooms.live else{return}
+        guard !engine.hasAudio() else{hasPlayback=true;return}
+        let outputs=PTEngine.devices()
+        guard outputs.contains(where:{$0["uid"]==uid}) else{devices=outputs;return}
+        let old=mix, next=loadMix(uid), delay=prefs.double(forKey:"offset."+uid)
+        skipCheck()
+        policy.manual()
+        error=""
+        result=""
+        permission=false
+        stage=2
+        queue.async {
+            let outcome=SpeakerTransition.add(uid,delay:delay,next:next,previous:old){id,ms,levels in
+                self.engine.stop()
+                self.engine.setOffset(ms)
+                self.engine.setMacGain(levels.gain(.mac),bluetoothGain:levels.gain(.bluetooth))
+                return self.engine.start(id)
+            }
+            DispatchQueue.main.async {
+                switch outcome {
+                case .added:
+                    self.selected=uid
+                    self.offset=delay
+                    self.mix=next
+                    self.prefs.set(uid,forKey:"speaker")
+                case .restored(let reason):
+                    self.error=reason+" Mac speakers are still on."
+                case .stopped(let reason):
+                    self.active=false
+                    self.error=reason
+                }
+                self.stage=0
+                self.onChange()
+                if self.sleeping && self.active {self.stop()}
+            }
+        }
+    }
     func refresh(){
         guard !sleeping && !busy else{return}
         let now=clock
@@ -243,8 +306,8 @@ final class Model: ObservableObject {
         selected = uid
         if !uid.isEmpty && !localOnly { prefs.set(uid,forKey:"speaker") }
         offset = localOnly ? 0 : prefs.double(forKey:key)
-        mix = Mix(saved:prefs.dictionary(forKey:volumeKey) as? [String:Int] ?? [:])
-        if localOnly && prefs.object(forKey:volumeKey)==nil {mix.set(.master,30)}
+        mix=loadMix(uid)
+        if prefs.object(forKey:masterKey)==nil {prefs.set(mix.sharedMaster,forKey:masterKey)}
         applyMix()
         result = ""
         error = ""
@@ -466,6 +529,19 @@ final class Model: ObservableObject {
 
 private final class GlassPanel: NSPanel {
     override var canBecomeKey:Bool {true}
+    private var outsideClick:Any?
+    func watchOutsideClicks(){
+        guard outsideClick==nil else{return}
+        // A global mouse monitor only sees other apps. Leave clicks inside
+        // Pairtone (including the menu bar button and device menus) alone.
+        outsideClick=NSEvent.addGlobalMonitorForEvents(matching:[.leftMouseDown,.rightMouseDown,.otherMouseDown]){ [weak self] _ in
+            self?.orderOut(nil)
+        }
+    }
+    override func orderOut(_ sender:Any?){
+        if let monitor=outsideClick {NSEvent.removeMonitor(monitor);outsideClick=nil}
+        super.orderOut(sender)
+    }
     override func cancelOperation(_ sender:Any?) {orderOut(nil)}
     override func sendEvent(_ event:NSEvent) {
         // Let the title area move the panel, leaving all controls interactive.
@@ -499,14 +575,20 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
     let model = Model()
     private lazy var feedback=FeedbackPanel()
     var status:NSStatusItem!
-    var window:NSPanel!
+    fileprivate var window:GlassPanel!
     var timer:Timer?
     var transient = false
     var dismissAt:Double?
+    func applicationDidResignActive(_ notification:Notification){
+        if window?.isVisible==true {window.orderOut(nil)}
+    }
     func applicationDidFinishLaunching(_ notification:Notification){
         let first = !UserDefaults.standard.bool(forKey:"configured.v2")
         model.configure()
-        model.refresh()
+        if CommandLine.arguments.contains("--resume-local") {
+            model.choose(OutputChoice.builtIn)
+            model.devices=PTEngine.devices()
+        }else{model.refresh()}
         status = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
         status.button?.target = self
         status.button?.action = #selector(toggle)
@@ -549,7 +631,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
         events.addObserver(self,selector:#selector(sleeping),name:NSWorkspace.willSleepNotification,object:nil)
         events.addObserver(self,selector:#selector(waking),name:NSWorkspace.didWakeNotification,object:nil)
         if first || CommandLine.arguments.contains("--show") {show()}
-        if CommandLine.arguments.contains("--resume-audio") && !model.selected.isEmpty {
+        if (CommandLine.arguments.contains("--resume-audio") || CommandLine.arguments.contains("--resume-local")) && !model.selected.isEmpty {
             model.start(calibrate:false)
         }
         let refreshTimer = Timer(timeInterval:0.7,repeats:true){[weak self] _ in
@@ -605,9 +687,10 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
             NSApp.activate(ignoringOtherApps:true)
             window.makeKeyAndOrderFront(nil)
         } else {window.orderFrontRegardless()}
+        window.watchOutsideClicks()
     }
     @objc func toggle(){if window.isVisible{window.orderOut(nil)}else{model.refresh();show()}}
-    func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool{show();return true}
+    func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool{model.refresh();show();return true}
     func applicationWillTerminate(_ notification:Notification){model.shutdown()}
 }
 let app = NSApplication.shared

@@ -1,4 +1,4 @@
-# Pairtone 2.1.1
+# Pairtone 2.1.2
 
 [Download Pairtone.dmg](https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest/download/Pairtone.dmg) · [ZIP](https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest/download/Pairtone.zip) · [Release notes](https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest)
 
@@ -16,7 +16,11 @@ The download is ad hoc signed and has no Apple notarization. macOS may block dow
 
 In **Speakers** or **Send**, turn on the switch beside Pairtone to route sound. The Mac speakers work on their own, even with no other devices connected. **Start sharing** is a separate action. Turning on the switch alone never starts a network stream.
 
-When a Bluetooth speaker connects during Mac-only playback, pause playback and switch routing off. Pairtone selects the Bluetooth speaker while idle. Turn routing back on to play through both outputs. Pause before switching off because regular macOS volume may be louder.
+If you connect a Bluetooth speaker while routing to this Mac, **Speakers** now shows the device by name. Pause playback, stop Wi-Fi sharing if active, and click **Add** to use both outputs. The speaker’s saved timing applies immediately. If the switch fails, Pairtone tries to restore the Mac speakers.
+
+**Refresh** checks again for connected stereo Bluetooth outputs. To pair a new device, use macOS Bluetooth settings first. When routing is off, Pairtone automatically selects an available Bluetooth speaker.
+
+Click outside the panel to dismiss it. Routing, sharing and receiving continue in the menu bar. Pause before switching off because regular macOS volume may be louder.
 
 ## Play through another Mac
 
@@ -24,7 +28,7 @@ When a Bluetooth speaker connects during Mac-only playback, pause playback and s
 2. On each listening Mac, open Pairtone and choose **Receive → Start receiving**. Allow local network access if asked. A four-digit code appears. It expires after two minutes or three failed attempts. Click Start receiving again for a new code. If local routing is on, pause playback and switch routing off first.
 3. On the Mac playing the audio, choose **Send**. Allow local network access. Select the other Mac, enter its code and click **Pair**. Pairing alone starts no audio when sharing is off.
 4. Check the listed outputs. If a stereo Bluetooth speaker is selected, Pairtone includes it and uses its saved timing. Disconnect Bluetooth before starting if you only want the Macs.
-5. Click **Start sharing**. Allow system audio recording on the sender if asked. Play something quietly. **Master** affects all outputs. Each receiver has a separate mute button, level and timing adjustment. The initial Mac-only master is 30% and each receiver starts at 70% of master. With Bluetooth, the existing saved mix applies.
+5. Click **Start sharing**. Allow system audio recording on the sender if asked. Play something quietly. **Master** affects all outputs. Each receiver has a separate mute button, level and timing adjustment. A fresh Mac-only setup starts at 30% master volume. Each receiver starts at 70% of master.
 6. To measure the group, pause audio and choose **Measure all Macs** in **Send**. Allow microphone access on the sender if asked.
 
 ### Measure all Macs
@@ -45,7 +49,7 @@ While receiving, the menu bar icon changes to a speaker. Hiding the panel keeps 
 
 ### If a Mac does not appear
 
-Check **System Settings → Privacy & Security → Local Network** on both Macs. Allow incoming connections for the receiver if macOS asks. Use the refresh button in **Send**. Guest Wi-Fi that isolates devices can block discovery or playback. The receiver uses its built-in stereo speakers, so unplug headphones. If **Enable direct keys** appears on the sender after updating, recheck Accessibility access.
+Check **System Settings → Privacy & Security → Local Network** on both Macs. Allow incoming connections for the receiver if macOS asks. Use the refresh button in **Send**. Guest Wi-Fi that isolates devices can block discovery or playback. The receiver uses its built-in stereo speakers, so unplug headphones. If **Enable volume keys** appears after updating, review the [keyboard permissions](#control-master-volume-from-the-keyboard).
 
 ## Build and run
 
@@ -87,7 +91,7 @@ Drag the Pairtone name to move the panel. The × button or Command-W hides it wh
 
 ## Adjust volume
 
-Use **Master volume** to change both outputs together. The sliders under the speaker names let you balance the Mac and Bluetooth speaker independently. Click the master speaker icon, the laptop icon or the Bluetooth speaker icon to mute or unmute that channel without losing its level. Pairtone remembers the levels and mute states for each Bluetooth speaker.
+**Speakers** and **Send** share one master volume and mute setting across the Mac, Bluetooth and paired receivers. The first output profile used after upgrading supplies the initial master level. The sliders under the speaker names let you balance the Mac and Bluetooth speaker independently. Click the master speaker icon, the laptop icon or the Bluetooth speaker icon to mute or unmute that channel without losing its level. Pairtone remembers the levels and mute states for each Bluetooth speaker.
 
 The controls apply while Pairtone is routing audio. At 100%, Pairtone passes the signal through at its existing level. A master level of 50% and a speaker level of 50% give that speaker 25% of the original signal amplitude. Volume changes leave your hardware levels and timing correction alone. If you turn routing off, regular macOS audio resumes at its own volume, even if Pairtone was muted.
 
@@ -95,7 +99,9 @@ Calibration tones follow the same volume settings. Keep all three levels audible
 
 ## Control master volume from the keyboard
 
-Turn on **Use volume and mute keys** and start routing. If **Enable direct keys** appears, click it and allow Pairtone in **System Settings → Privacy & Security → Accessibility**. If your keyboard uses standard function keys, hold Fn with F10, F11 or F12.
+Turn on **Use volume and mute keys** and start routing. If **Enable volume keys** appears under Master, click it to open System Settings. In **Privacy & Security**, look for **System & App Protection Override** on macOS 27.3 or **Accessibility** on earlier systems. Check that you are authorizing the copy of Pairtone in Applications. This is broad access that can allow control of your Mac. Grant it only if you trust the app. The fallback shortcuts below work without that permission.
+
+If your keyboard uses standard function keys, hold Fn with F10, F11 or F12.
 
 - **Mute** toggles both outputs together and remembers the master level. Holding Mute toggles once.
 - **Volume Up** raises the master by five percentage points and unmutes it.

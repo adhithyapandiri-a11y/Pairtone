@@ -18,6 +18,20 @@ struct Mix: Equatable {
             if saved[fader.rawValue+".mute"] == 1 {mutes.insert(fader)}
         }
     }
+    // Older versions stored the master inside each speaker profile. Adopt
+    // the first selected profile once, then share master and mute everywhere.
+    init(profile:[String:Int]?, shared:[String:Int]?, localOnly:Bool) {
+        var settings=profile ?? [:]
+        if profile == nil && localOnly {settings["master"]=30}
+        if let shared {
+            settings["master"]=shared["master"] ?? settings["master"]
+            settings["master.mute"]=shared["master.mute"] ?? settings["master.mute"]
+        }
+        self.init(saved:settings)
+    }
+    var sharedMaster:[String:Int] {
+        ["master":level(.master),"master.mute":muted(.master) ? 1:0]
+    }
     var saved: [String:Int] {
         var values = [String:Int]()
         for fader in Fader.allCases {

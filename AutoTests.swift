@@ -50,6 +50,29 @@ import Foundation
         mix.set(.bluetooth,-1)
         precondition(!mix.canMeasure && mix.gain(.bluetooth)==0 && mix.gain(.mac)==0.2)
         print("PASS: master and independent levels, persistence, mute restoration and bounds.")
+        let local=Mix(profile:nil,shared:nil,localOnly:true)
+        precondition(local.level(.master)==30)
+        var shared=Mix(profile:["master":63,"mac":72],shared:nil,localOnly:false)
+        shared.handleMasterKey(.step(-5))
+        shared.toggle(.master)
+        let bluetooth=Mix(profile:["master":90,"bluetooth":45],shared:shared.sharedMaster,localOnly:false)
+        precondition(bluetooth.level(.master)==58 && bluetooth.muted(.master))
+        precondition(bluetooth.level(.bluetooth)==45 && bluetooth.gain(.bluetooth)==0)
+        let returned=Mix(profile:nil,shared:bluetooth.sharedMaster,localOnly:true)
+        precondition(returned.sharedMaster==shared.sharedMaster)
+        print("PASS: one master and mute across output changes, with separate speaker balance.")
+        for failures in 0...2 {
+            var attempts=0
+            let outcome=SpeakerTransition.add("bt",delay:166,next:bluetooth,previous:local){uid,offset,levels in
+                if attempts==0 {precondition(uid=="bt" && offset==166 && levels==bluetooth)}
+                else {precondition(uid.isEmpty && offset==0 && levels==local)}
+                attempts+=1
+                return attempts<=failures ? "Unavailable":nil
+            }
+            precondition(attempts==(failures==0 ? 1:2))
+            precondition(outcome==[.added,.restored("Unavailable"),.stopped("Unavailable Unavailable")][failures])
+        }
+        print("PASS: Bluetooth add, Mac-only recovery and failed recovery.")
         let mac=OutputChoice.builtIn
         for previous in ["",mac,"disconnected"] {
             precondition(OutputChoice.idle(devices:[],current:previous,pinned:"bt",last:"bt")==mac)

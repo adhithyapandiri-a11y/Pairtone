@@ -454,7 +454,8 @@ struct Content: View {
     private var master:some View {
         let muted=m.mix.muted(.master)
         let action=muted ? "Unmute master":"Mute master"
-        return HStack(spacing:11){
+        return VStack(spacing:0) {
+            HStack(spacing:11){
             Button {m.toggleMute(.master)} label:{
                 Image(systemName:muted ? "speaker.slash.fill":"speaker.wave.3.fill")
                     .font(.system(size:16)).frame(width:28,height:32).foregroundStyle(muted ? amber:.white)
@@ -464,7 +465,17 @@ struct Content: View {
             LevelBar(name:"Master",percent:m.mix.level(.master),color:.white,muted:muted){m.setLevel(.master,$0)}
             Text("\(m.mix.level(.master))%").font(.system(size:14,weight:.semibold,design:.rounded).monospacedDigit())
                 .frame(width:43,alignment:.trailing).foregroundStyle(muted ? amber:.white)
-        }.padding(.horizontal,18).frame(height:55).pane(28).disabled(m.busy || m.selected.isEmpty)
+            }.frame(height:55)
+            if m.keyMode == .fallback || m.keyMode == .arrowsOnly || m.keyMode == .conflict {
+                HStack(spacing:6) {
+                    Text(m.keyMode == .fallback ? "⌃⌥↑ / ↓ / M" : m.keyMode == .arrowsOnly ? "⌃⌥↑ / ↓" : "Keys unavailable")
+                    Spacer()
+                    Button("Enable volume keys"){m.requestKeys()}
+                        .buttonStyle(.plain).foregroundStyle(seafoam)
+                        .help("Allow Pairtone in Privacy & Security → Accessibility")
+                }.font(.system(size:12,weight:.semibold)).padding(.bottom,13)
+            }
+        }.padding(.horizontal,18).pane(28).disabled(m.busy || m.selected.isEmpty)
     }
     private func step(_ delta:Double)->some View {
         let tip=delta>0 ? "Delay the Mac by 1 ms":"Delay Bluetooth by 1 ms"
@@ -513,11 +524,48 @@ struct Content: View {
             Text("Pause playback first. The Mac microphone listens for 12 tones over 13 seconds.")
         }
     }
+    private var outputsBar:some View {
+        HStack(spacing:6){
+            Text(m.scanStatus.isEmpty ? "Audio outputs":m.scanStatus)
+                .lineLimit(1).minimumScaleFactor(0.85)
+            Spacer(minLength:2)
+            Button {m.rescan()} label:{
+                Label("Refresh",systemImage:"arrow.clockwise")
+                    .foregroundStyle(seafoam).padding(.vertical,5).contentShape(Rectangle())
+            }.buttonStyle(Press()).accessibilityLabel("Refresh Bluetooth speakers")
+                .help("Check for connected stereo Bluetooth speakers")
+                .disabled(m.busy)
+        }.font(.system(size:12.5,weight:.semibold))
+            .padding(.horizontal,18).padding(.vertical,3).pane(17)
+    }
+    private var availableSpeakers:some View {
+        VStack(alignment:.leading,spacing:8){
+            ForEach(m.devices.compactMap{$0["uid"]},id:\.self){uid in
+                let speaker=m.devices.first{$0["uid"]==uid}?["name"] ?? "Bluetooth speaker"
+                HStack {
+                    Label(speaker,systemImage:"hifispeaker.fill").foregroundStyle(sky)
+                        .lineLimit(1).help(speaker)
+                    Spacer()
+                    Button {m.addSpeaker(uid)} label:{
+                        Label("Add",systemImage:"plus").padding(.horizontal,14).frame(height:30)
+                            .lens(Capsule(),tint:Color.teal.opacity(0.75)).contentShape(Capsule())
+                    }.buttonStyle(Press()).accessibilityLabel("Add "+speaker)
+                        .disabled(m.busy || m.hasPlayback || rooms.live)
+                }
+            }
+            Text(rooms.live ? "Stop sharing and pause playback to add a speaker." :
+                 m.hasPlayback ? "Pause playback to add a speaker." :
+                 "Add a connected speaker to play alongside this Mac.")
+            if !m.error.isEmpty {Text(m.error).foregroundStyle(amber)}
+        }
+    }
     private var localStatus:some View {
         VStack(alignment:.leading,spacing:9){
             if m.busy {
                 HStack {ProgressView().controlSize(.small);Text(m.title)}
                 if m.stage==2 {Text("Allow system audio recording if macOS asks.")}
+            } else if m.active && !m.devices.isEmpty {
+                availableSpeakers
             } else if !m.error.isEmpty {
                 Text(m.error).foregroundStyle(amber)
                 if m.permission {
@@ -525,8 +573,6 @@ struct Content: View {
                         NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension")!)
                     }.buttonStyle(.plain).foregroundStyle(seafoam)
                 }
-            } else if m.active && !m.devices.isEmpty {
-                Text("Pause playback and turn routing off to switch to the connected Bluetooth speaker.")
             } else if m.active {
                 Label(rooms.live ? "Sharing with paired Macs" : "Routing to this Mac",systemImage:"speaker.wave.2")
                     .foregroundStyle(seafoam)
@@ -582,13 +628,6 @@ struct Content: View {
             }
             setting("Use volume and mute keys","keyboard",Binding(get:{m.useKeys},set:{m.useKeys=$0}))
                 .help("Adjust or mute master volume while Pairtone is routing.")
-            if m.keyMode == .fallback || m.keyMode == .arrowsOnly || m.keyMode == .conflict {
-                HStack {
-                    Text(m.keyMode == .fallback ? "Use ⌃⌥↑ / ↓ / M for now" : m.keyMode == .arrowsOnly ? "Use ⌃⌥↑ / ↓ for now" : "Shortcut unavailable")
-                    Spacer()
-                    Button("Enable direct keys"){m.requestKeys()}.buttonStyle(.plain).foregroundStyle(seafoam)
-                }.font(.system(size:12,weight:.medium))
-            }
             setting("Open at login","power",Binding(get:{m.login},set:{m.setLogin($0)}))
             if !m.loginIssue.isEmpty {
                 Button(m.loginIssue){SMAppService.openSystemSettingsLoginItems()}.foregroundStyle(amber).buttonStyle(.plain)
@@ -620,6 +659,7 @@ struct Content: View {
                 if m.mode == .send {
                     WiFiView(m:m,rooms:rooms)
                 } else {
+                    outputsBar
                     if m.localOnly {
                         AudioTile(m:m,output:.mac)
                         localStatus

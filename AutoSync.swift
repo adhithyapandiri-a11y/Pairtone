@@ -12,6 +12,18 @@ enum OutputChoice {
     }
 }
 
+// Switching an active Mac-only route requires rebuilding the aggregate.
+// If Bluetooth disappears during startup, reopen the previous Mac mix.
+enum SpeakerTransition:Equatable {
+    case added, restored(String), stopped(String)
+    static func add(_ uid:String,delay:Double,next:Mix,previous:Mix,
+                    start:(String,Double,Mix)->String?)->Self {
+        guard let error=start(uid,delay,next) else{return .added}
+        if let failure=start("",0,previous){return .stopped(error+" "+failure)}
+        return .restored(error)
+    }
+}
+
 // A connection is handled once, after Core Audio has published stereo streams.
 // A manual stop suppresses automatic starts only until the next disconnection.
 struct AutoSync {
