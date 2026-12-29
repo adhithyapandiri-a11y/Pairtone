@@ -13,6 +13,7 @@ void pt_pair_cancel(void *handle);
 @interface PTEngine : NSObject
 @property(nonatomic,readonly) PTFeed* feed;
 + (BOOL)microphoneBusy;
++ (BOOL)useBuiltInMicForSpeaker:(NSString *)outputUID NS_SWIFT_NAME(useBuiltInMic(for:));
 + (NSArray<NSDictionary<NSString *,NSString *> *> *)devices;
 - (NSString * _Nullable)start:(NSString *)uid;
 - (void)stop;

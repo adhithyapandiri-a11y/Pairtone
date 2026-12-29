@@ -360,14 +360,37 @@ struct Session {
     for(auto d:devices()) if(get<UInt32>(d,kAudioDevicePropertyTransportType)!=kAudioDeviceTransportTypeAggregate && channels(d,in)>0 && channels(d,out)==0 && get<UInt32>(d,kAudioDevicePropertyDeviceIsRunningSomewhere))return YES;
     return NO;
 }
+static bool bluetoothDevice(ID device){
+    auto type=get<UInt32>(device,kAudioDevicePropertyTransportType);
+    return type==kAudioDeviceTransportTypeBluetooth || type==kAudioDeviceTransportTypeBluetoothLE;
+}
+// macOS publishes separate input and output objects for Bluetooth call audio.
+static bool usesSpeakerMic(ID speaker,ID mic){
+    if(!bluetoothDevice(mic))return false;
+    NSString *name=stringProp(speaker,kAudioObjectPropertyName);
+    return name.length && [name isEqualToString:stringProp(mic,kAudioObjectPropertyName)];
+}
 + (NSArray*)devices{
     NSMutableArray* list=[NSMutableArray array];
+    auto mic=get<ID>(systemID,kAudioHardwarePropertyDefaultInputDevice);
     for(auto d:devices()){
-        UInt32 type=get<UInt32>(d,kAudioDevicePropertyTransportType);
-        if((type==kAudioDeviceTransportTypeBluetooth || type==kAudioDeviceTransportTypeBluetoothLE) && channels(d,out)==2)
-            [list addObject:@{@"name":stringProp(d,kAudioObjectPropertyName),@"uid":uid(d)}];
+        if(!bluetoothDevice(d))continue;
+        int count=channels(d,out);
+        if(count<=0 || !uid(d).length)continue;
+        [list addObject:@{@"name":stringProp(d,kAudioObjectPropertyName),@"uid":uid(d),
+                          @"channels":@(count).stringValue,
+                          @"speakerMic":usesSpeakerMic(d,mic)?@"yes":@"no"}];
     }
     return list;
+}
++ (BOOL)useBuiltInMicForSpeaker:(NSString*)outputUID{
+    // Only a deliberate button press may change the system input. Recheck
+    // both devices because the panel may be one refresh behind macOS.
+    ID speaker=lookup(outputUID), replacement=builtin(in);
+    auto prop=key(kAudioHardwarePropertyDefaultInputDevice);
+    if(!replacement || !bluetoothDevice(speaker) || channels(speaker,out)!=1 ||
+       !usesSpeakerMic(speaker,get<ID>(systemID,prop.mSelector)))return NO;
+    return AudioObjectSetPropertyData(systemID,&prop,0,nullptr,sizeof(replacement),&replacement)==noErr;
 }
 - (NSString*)start:(NSString*)name{
     try{

@@ -73,6 +73,19 @@ import Foundation
             precondition(outcome==[.added,.restored("Unavailable"),.stopped("Unavailable Unavailable")][failures])
         }
         print("PASS: Bluetooth add, Mac-only recovery and failed recovery.")
+        let mono=["uid":"bt","name":"Speaker","channels":"1","speakerMic":"yes"]
+        let stereo=["uid":"bt","name":"Speaker","channels":"2","speakerMic":"no"]
+        let waiting=BluetoothOutputs([mono,["uid":"mic","channels":"0"]])
+        precondition(waiting.stereo.isEmpty && waiting.unavailable.count==1)
+        precondition(waiting.unavailable.first?.usesMic==true && waiting.summary.contains("Connected"))
+        precondition(OutputChoice.idle(devices:waiting.stereo.compactMap{$0["uid"]},current:"bt",
+                                      pinned:"bt",last:"bt")==OutputChoice.builtIn)
+        let recovered=BluetoothOutputs([stereo])
+        precondition(recovered.stereo==[stereo] && recovered.unavailable.isEmpty)
+        let mixed=BluetoothOutputs([stereo,["uid":"other","channels":"1","speakerMic":"no"]])
+        precondition(mixed.stereo==[stereo] && mixed.unavailable.first?.usesMic==false && mixed.summary=="1 of 2 ready")
+        precondition(BluetoothOutputs().summary.contains("No Bluetooth"))
+        print("PASS: mono visibility, stereo recovery, microphone action, mixed outputs and empty scans.")
         let mac=OutputChoice.builtIn
         for previous in ["",mac,"disconnected"] {
             precondition(OutputChoice.idle(devices:[],current:previous,pinned:"bt",last:"bt")==mac)

@@ -38,7 +38,21 @@ final class Model: ObservableObject {
         // Keep local volume under Pairtone control if Wi-Fi drops. Releasing
         // the tap here could jump straight to the hardware volume.
     }
-    @Published var devices = [[String:String]]()
+    @Published private(set) var outputs=BluetoothOutputs()
+    var devices:[[String:String]] {outputs.stereo}
+    @Published private(set) var inputError=""
+    func scanOutputs(){
+        let next=BluetoothOutputs(PTEngine.devices())
+        if outputs != next {
+            outputs=next
+            inputError=""
+        }
+    }
+    func useMacMicrophone(for uid:String){
+        guard !busy,!sleeping,outputs.unavailable.contains(where:{$0.id==uid && $0.usesMic}) else{return}
+        inputError=PTEngine.useBuiltInMic(for:uid) ? "" : "Check the microphone in Sound settings → Input."
+        rescan()
+    }
     @Published var selected = ""
     @Published var active = false { didSet {syncKeys()} }
     @Published var stage = 0 { didSet {syncKeys()} }
@@ -200,30 +214,32 @@ final class Model: ObservableObject {
         default: return saved ? "Measure again" : "Measure & sync"
         }
     }
-    @Published private(set) var scanStatus=""
+    @Published private var scanning=false
+    @Published private var showScanResult=false
+    var scanStatus:String {scanning ? "Checking Bluetooth…" : showScanResult ? outputs.summary : ""}
     private var scanID=0
     func rescan(){
         guard !busy,!sleeping else{return}
         refresh()
         scanID+=1
         let id=scanID
-        scanStatus="Checking Bluetooth…"
+        scanning=true
         // A newly connected device can take a moment to publish stereo audio.
         DispatchQueue.main.asyncAfter(deadline:.now()+0.65){[weak self] in
             guard let self,self.scanID==id else{return}
             self.refresh()
-            self.scanStatus=self.devices.isEmpty ? "No stereo Bluetooth output found" :
-                self.devices.count==1 ? "1 Bluetooth speaker found" : "\(self.devices.count) Bluetooth speakers found"
+            self.scanning=false
+            self.showScanResult=true
             DispatchQueue.main.asyncAfter(deadline:.now()+2){[weak self] in
-                if self?.scanID==id {self?.scanStatus=""}
+                if self?.scanID==id {self?.showScanResult=false}
             }
         }
     }
     func addSpeaker(_ uid:String){
         guard active,localOnly,mode == .speakers,!busy,!sleeping,!rooms.live else{return}
         guard !engine.hasAudio() else{hasPlayback=true;return}
-        let outputs=PTEngine.devices()
-        guard outputs.contains(where:{$0["uid"]==uid}) else{devices=outputs;return}
+        scanOutputs()
+        guard devices.contains(where:{$0["uid"]==uid}) else{return}
         let old=mix, next=loadMix(uid), delay=prefs.double(forKey:"offset."+uid)
         skipCheck()
         policy.manual()
@@ -260,8 +276,8 @@ final class Model: ObservableObject {
     func refresh(){
         guard !sleeping && !busy else{return}
         let now=clock
-        let found = PTEngine.devices()
-        if devices != found { devices = found }
+        scanOutputs()
+        let found=devices
         let target = !autoID.isEmpty && found.contains(where:{$0["uid"] == autoID})
         if !target {
             upgrading=false
@@ -587,7 +603,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
         model.configure()
         if CommandLine.arguments.contains("--resume-local") {
             model.choose(OutputChoice.builtIn)
-            model.devices=PTEngine.devices()
+            model.scanOutputs()
         }else{model.refresh()}
         status = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
         status.button?.target = self

@@ -533,10 +533,35 @@ struct Content: View {
                 Label("Refresh",systemImage:"arrow.clockwise")
                     .foregroundStyle(seafoam).padding(.vertical,5).contentShape(Rectangle())
             }.buttonStyle(Press()).accessibilityLabel("Refresh Bluetooth speakers")
-                .help("Check for connected stereo Bluetooth speakers")
+                .help("Check for connected Bluetooth outputs, including mono devices")
                 .disabled(m.busy)
         }.font(.system(size:12.5,weight:.semibold))
             .padding(.horizontal,18).padding(.vertical,3).pane(17)
+    }
+    private var unavailableSpeakers:some View {
+        VStack(alignment:.leading,spacing:8){
+            ForEach(m.outputs.unavailable){speaker in
+                HStack {
+                    Label(speaker.name,systemImage:"hifispeaker.fill")
+                        .foregroundStyle(sky).lineLimit(1).help(speaker.name)
+                    Spacer()
+                    Text(speaker.mono ? "Connected · Mono" : "Stereo required").foregroundStyle(amber)
+                }
+                if speaker.usesMic {
+                    Text("Using this speaker’s microphone can limit playback to mono. Switch the system input to the Mac microphone to restore stereo.")
+                    Button {m.useMacMicrophone(for:speaker.id)} label:{
+                        Label("Use Mac microphone",systemImage:"mic.fill")
+                            .padding(.horizontal,14).frame(height:30)
+                            .lens(Capsule(),tint:Color.teal.opacity(0.75)).contentShape(Capsule())
+                    }.buttonStyle(Press()).disabled(m.busy)
+                } else {
+                    Text("Pairtone needs stereo. Close apps using this speaker’s microphone, then refresh. If it stays in mono, reconnect it.")
+                }
+            }
+            if !m.inputError.isEmpty {Text(m.inputError).foregroundStyle(amber)}
+        }.font(.system(size:12.5,weight:.medium)).foregroundStyle(soft)
+            .frame(maxWidth:.infinity,alignment:.leading).fixedSize(horizontal:false,vertical:true)
+            .padding(16).pane()
     }
     private var availableSpeakers:some View {
         VStack(alignment:.leading,spacing:8){
@@ -578,7 +603,9 @@ struct Content: View {
                     .foregroundStyle(seafoam)
                 Text("Pause playback before turning routing off. macOS will resume at its own volume.")
             } else {
-                Text("Turn on the switch above to play through this Mac. Connect a Bluetooth speaker to use both outputs.")
+                Text(m.outputs.unavailable.isEmpty ?
+                     "Turn on the switch above to play through this Mac. Connect a Bluetooth speaker to use both outputs." :
+                     "You can use the Mac speakers while waiting for stereo.")
             }
         }.font(.system(size:12.5,weight:.medium)).foregroundStyle(soft)
             .frame(maxWidth:.infinity,alignment:.leading).fixedSize(horizontal:false,vertical:true)
@@ -660,6 +687,7 @@ struct Content: View {
                     WiFiView(m:m,rooms:rooms)
                 } else {
                     outputsBar
+                    if !m.outputs.unavailable.isEmpty {unavailableSpeakers}
                     if m.localOnly {
                         AudioTile(m:m,output:.mac)
                         localStatus

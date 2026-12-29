@@ -1,4 +1,4 @@
-# Pairtone 2.1.2
+# Pairtone 2.1.3
 
 [Download Pairtone.dmg](https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest/download/Pairtone.dmg) · [ZIP](https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest/download/Pairtone.zip) · [Release notes](https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest)
 
@@ -18,7 +18,7 @@ In **Speakers** or **Send**, turn on the switch beside Pairtone to route sound. 
 
 If you connect a Bluetooth speaker while routing to this Mac, **Speakers** now shows the device by name. Pause playback, stop Wi-Fi sharing if active, and click **Add** to use both outputs. The speaker’s saved timing applies immediately. If the switch fails, Pairtone tries to restore the Mac speakers.
 
-**Refresh** checks again for connected stereo Bluetooth outputs. To pair a new device, use macOS Bluetooth settings first. When routing is off, Pairtone automatically selects an available Bluetooth speaker.
+**Refresh** checks again for connected Bluetooth outputs. A speaker in **Connected · Mono** stays visible but cannot play alongside the Mac until it returns to stereo. If that speaker is the default microphone, **Use Mac microphone** changes the system input for apps following the macOS default. Pairtone never changes it automatically. Close any apps still using the Bluetooth microphone. Once stereo returns, the speaker becomes available automatically. If necessary, reconnect it. To pair a new device, use macOS Bluetooth settings first. When routing is off, Pairtone automatically selects an available Bluetooth speaker.
 
 Click outside the panel to dismiss it. Routing, sharing and receiving continue in the menu bar. Pause before switching off because regular macOS volume may be louder.
 

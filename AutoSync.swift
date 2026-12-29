@@ -1,5 +1,31 @@
 import Foundation
 
+// Keep connected mono outputs visible, but never offer them to the stereo engine.
+struct BluetoothOutputs:Equatable {
+    struct Unavailable:Identifiable,Equatable {
+        let id:String
+        let name:String
+        let mono:Bool
+        let usesMic:Bool
+    }
+    private(set) var stereo=[[String:String]]()
+    private(set) var unavailable=[Unavailable]()
+    init(_ rows:[[String:String]] = []){
+        for row in rows {
+            guard let uid=row["uid"],!uid.isEmpty,let count=Int(row["channels"] ?? ""),count>0 else{continue}
+            if count==2 {stereo.append(row);continue}
+            unavailable.append(Unavailable(id:uid,name:row["name"] ?? "Bluetooth speaker",
+                                           mono:count==1,usesMic:count==1 && row["speakerMic"]=="yes"))
+        }
+    }
+    var summary:String {
+        let total=stereo.count+unavailable.count
+        if total==0 {return "No Bluetooth outputs found"}
+        if stereo.isEmpty {return total==1 ? "Connected · Waiting for stereo":"No stereo outputs ready"}
+        return total==1 ? "1 Bluetooth speaker found":"\(stereo.count) of \(total) ready"
+    }
+}
+
 // The built-in speaker path is usable without Bluetooth or a Wi-Fi peer.
 // Change outputs only while idle so a reconnection cannot drop a live route.
 enum OutputChoice {
