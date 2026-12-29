@@ -184,7 +184,9 @@ struct Feed : Queue {
         if(!room){room=std::make_unique<RoomMix>();mixer=room.get();}
     }
     std::atomic<unsigned> epoch{0}; // odd while sharing
-    std::atomic<bool> silent{true};
+    std::atomic<bool> silent{true}, internet{false};
+    // Browser rooms allow 800 ms for encoding, two network legs and scheduling.
+    double lead(double rate) const { return internet.load()?std::min(.8,131070./rate):leadTime; }
     std::array<unsigned,depth> tags{};
     // Kept off the wire. Zero is normal playback, 1...4 are calibration slots.
     std::array<uint8_t,depth> targets{};

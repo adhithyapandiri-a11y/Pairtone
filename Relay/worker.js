@@ -1,0 +1,124 @@
+// One ephemeral room per code. There are no recordings, accounts or database writes.
+const maxGuests = 32;
+function deny(status) { return new Response(null,{status}); }
+function send(ws,data) {
+  try { ws.send(typeof data === 'string' || data instanceof ArrayBuffer ? data : JSON.stringify(data)); }
+  catch { close(ws,1011); }
+}
+function close(ws,code=1000) { try { ws.close(code); } catch {} }
+
+export default {
+  async fetch(request,env) {
+    const url=new URL(request.url);
+    const host=url.pathname==='/host';
+    if (!host && url.pathname!=='/listen') return deny(404);
+    if (request.headers.get('Upgrade')?.toLowerCase()!=='websocket') return deny(426);
+    const ip=request.headers.get('CF-Connecting-IP') || 'local';
+    if (!(await (host?env.OPENS:env.JOINS).limit({key:ip})).success) return deny(429);
+    // Keep the code out of URLs and access logs. A host can never pick or reclaim a code.
+    const protocols=(request.headers.get('Sec-WebSocket-Protocol')||'').split(',').map(s=>s.trim());
+    const code=host ? String(crypto.getRandomValues(new Uint32Array(1))[0]%1000000).padStart(6,'0')
+      : protocols.find(p=>/^room\.[0-9]{6}$/.test(p))?.slice(5);
+    if (!code || (!host && !protocols.includes('pairtone.v1'))) return deny(400);
+    const headers=new Headers(request.headers);
+    headers.set('X-Room',code);
+    return env.ROOMS.getByName(code).fetch(new Request(request,{headers}));
+  }
+};
+
+export class AudioRoom {
+  guests=new Map();
+  host=null;
+  live=false;
+  locked=false;
+  gain=0;
+  next=0;
+  fetch(request) {
+    const host=new URL(request.url).pathname==='/host';
+    if (host && this.host) return deny(409);
+    const [client,socket]=Object.values(new WebSocketPair());
+    socket.binaryType="arraybuffer";
+    socket.accept();
+    const response=new Response(null,{status:101,webSocket:client,
+      headers:host ? {} : {'Sec-WebSocket-Protocol':'pairtone.v1'}});
+    if (!host && (!this.host || this.locked || this.guests.size>=maxGuests)) {
+      close(socket,!this.host?4004:this.locked?4003:4008);
+      return response;
+    }
+    const id=host?0:++this.next;
+    const peer={socket,last:Date.now(),epoch:0,messages:0};
+    if (host) {
+      this.host=peer;
+      this.code=request.headers.get('X-Room');
+      this.session=crypto.randomUUID();
+      this.timer=setInterval(()=>this.health(),5000);
+    } else {
+      this.guests.set(id,peer);
+      send(socket,{type:'joined',session:this.session,live:this.live,gain:this.gain});
+    }
+    this.status();
+    const remove=()=>this.remove(id,peer);
+    socket.addEventListener('close',remove);
+    socket.addEventListener('error',remove);
+    socket.addEventListener('message',e=>{
+      if ((host?this.host:this.guests.get(id))!==peer) return;
+      const now=Date.now();
+      if (now-peer.epoch>=1000) {peer.epoch=now;peer.messages=0;}
+      peer.last=now;
+      if (++peer.messages>(host?600:25)) {close(socket,4001);remove();return;}
+      if (e.data instanceof ArrayBuffer) {
+        if (host && this.live && e.data.byteLength>=9 && e.data.byteLength<=1284) this.broadcast(e.data);
+        else {close(socket,4001);remove();}
+        return;
+      }
+      let msg;
+      try { if(e.data.length<512) msg=JSON.parse(e.data); } catch {}
+      if (!msg) return;
+      if (!host) {
+        if (msg.type==='ping' && Number.isFinite(msg.a)) send(this.host.socket,{type:'ping',id,a:msg.a});
+        return;
+      }
+      if (msg.type==='pong' && [msg.a,msg.b,msg.c].every(Number.isFinite)) {
+        const listener=this.guests.get(msg.id);
+        if (listener) send(listener.socket,{type:'pong',a:msg.a,b:msg.b,c:msg.c});
+      } else if (msg.type==='state' && typeof msg.live==='boolean' && Number.isFinite(msg.gain)) {
+        this.live=msg.live;
+        this.gain=Math.min(1,Math.max(0,msg.gain));
+        this.broadcast(JSON.stringify({type:'state',live:this.live,gain:this.gain}));
+      } else if (msg.type==='lock') {
+        this.locked=!!msg.locked;
+        this.status();
+      } else if (msg.type==='keep') this.status();
+    });
+    return response;
+  }
+  broadcast(data) {
+    for (const {socket} of this.guests.values()) send(socket,data);
+  }
+  status() {
+    if (this.host) send(this.host.socket,{type:'room',code:this.code,count:this.guests.size,locked:this.locked});
+  }
+  remove(id,peer) {
+    if (id===0 && this.host===peer) {
+      clearInterval(this.timer);
+      this.host=null;
+      this.live=this.locked=false;
+      this.gain=0;
+      for (const {socket} of this.guests.values()) close(socket,4000);
+      this.guests.clear();
+    } else if (this.guests.get(id)===peer) {
+      this.guests.delete(id);
+      this.status();
+    }
+  }
+  health() {
+    if (this.host && Date.now()-this.host.last>16000) {
+      close(this.host.socket,4000);
+      this.remove(0,this.host);
+      return;
+    }
+    for (const [id,peer] of this.guests) {
+      if (Date.now()-peer.last>16000) {close(peer.socket,4002);this.remove(id,peer);}
+    }
+  }
+}

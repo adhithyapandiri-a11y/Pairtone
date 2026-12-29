@@ -28,6 +28,7 @@ final class SenderHub {
             room=Room(id:UUID(),name:"Guest")
         }
     }
+    let web=WebHost()
     private var peers:[UUID:Peer]=[:]
     private var server:NWListener?
     private var attempts=0
@@ -168,6 +169,7 @@ final class SenderHub {
             for p in Array(peers.values) {setContributing(p,false)}
             feed=next
             if let next {
+                next.setInternet(web.open)
                 next.prepareRoom()
                 next.setSilent(gain==0)
                 next.setSharing(true)
@@ -179,6 +181,7 @@ final class SenderHub {
             }
         }
         feed?.setSilent(gain==0)
+        web.route(feed != nil,gain)
         for p in Array(peers.values){settings(p)}
     }
     private func drain(){
@@ -188,6 +191,7 @@ final class SenderHub {
     }
     func broadcast(_ data:Data,target:Int=0){
         guard feed != nil,data.number()>nowSeconds()-0.1 else{return}
+        if target==0 && slots.isEmpty {web.audio(data)}
         for p in Array(peers.values) where p.room.ready {
             var frame=data
             let selected=target==0 || (slots.indices.contains(target-1) && slots[target-1]==p.room.id)
@@ -199,12 +203,40 @@ final class SenderHub {
         closeInvite()
         slots=[]
         route(nil,gain:0)
+        web.finish()
         for p in Array(peers.values){p.link.end("")}
     }
 }
 
 final class Rooms: ObservableObject {
     @Published var code=""
+    @Published private(set) var webOpen=false
+    @Published private(set) var webCode=""
+    @Published private(set) var listeners=0
+    @Published private(set) var webLocked=false
+    var occupied:Bool {webOpen || inviting || !members.isEmpty}
+    func openWeb(){
+        guard !occupied,!live,!groupActive else{return}
+        let id=session
+        webOpen=true
+        notice=""
+        transport.async{[weak self,hub] in
+            hub.web.changed={ [weak self] code,count,locked,error in
+                DispatchQueue.main.async{
+                    guard let self,self.session==id else{return}
+                    self.webCode=code
+                    self.webOpen = !code.isEmpty
+                    self.listeners=count
+                    self.webLocked=locked
+                    self.notice=error
+                    // Never restart internet sharing on a silent reconnect.
+                    if self.live && count==0 {self.empty()}
+                }
+            }
+            hub.web.connect()
+        }
+    }
+    func setWebLock(_ value:Bool){transport.async{[hub] in hub.web.lock(value)}}
     @Published var members:[Room]=[]
     @Published var notice=""
     @Published private(set) var live=false
@@ -216,13 +248,13 @@ final class Rooms: ObservableObject {
     var lostPeer:()->Void={}
     private var before:[Room]=[]
     var groupActive:Bool {!before.isEmpty}
-    var available:Bool {members.contains{$0.ready}}
+    var available:Bool {listeners>0 || members.contains{$0.ready}}
     var readyToShare:Bool {available && members.allSatisfy{$0.ready}}
     var canMeasure:Bool {
-        live && readyToShare && members.allSatisfy{$0.levelGain>0 && !$0.contributing}
+        !webOpen && live && readyToShare && members.allSatisfy{$0.levelGain>0 && !$0.contributing}
     }
     func invite(){
-        guard members.count<4,!groupActive else{return}
+        guard !webOpen,members.count<4,!groupActive else{return}
         let id=session
         inviting=true
         notice=""
@@ -307,6 +339,10 @@ final class Rooms: ObservableObject {
     }
     func finish(){
         session=UUID()
+        webOpen=false
+        webCode=""
+        webLocked=false
+        listeners=0
         inviting=false
         live=false
         before=[]

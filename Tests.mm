@@ -66,6 +66,31 @@ int main(){
     }
     puts("PASS: acoustic group simulation for 1–4 peers, local reference, 298 ms shared latency, Bluetooth isolation, missing Mac and second pass.");
 
+    // Match the presentation timestamp in the browser stream to the first
+    // nonzero sample in the Mac playback delay line.
+    for(int rate:{44100,48000,96000}) {
+        auto player=std::make_unique<Player>(rate);
+        auto feed=std::make_unique<relay::Feed>();
+        assert(feed->lead(rate)==relay::leadTime);
+        feed->internet=true;feed->enable(true);feed->silent=false;
+        player->feed=feed.get();player->gain=1;player->outputs=1;
+        float input[1024]{},output[1024]{};
+        AudioBufferList src={1,{{2,sizeof(input),input}}},dest={1,{{2,sizeof(output),output}}};
+        int heard=-1;
+        double scheduled=0;
+        for(int pos=0;pos<rate;pos+=512){
+            input[0]=pos==1024?.5f:0;
+            player->render(&src,&dest,100+double(pos)/rate);
+            while(auto b=feed->next()){
+                if(b->pcm[0][0])scheduled=b->when;
+                feed->pop();
+            }
+            for(int i=0;i<512;i++)if(output[i*2]>.4f)heard=pos+i;
+        }
+        assert(heard==1024+frames(.8,rate));
+        assert(std::abs(100+double(heard)/rate-scheduled)<1.e-6);
+    }
+    puts("PASS: browser presentation timestamps match delayed Mac samples.");
     // A faint remote sweep masked by room noise should still be measurable.
     // Silence, noise alone and a missing sender must never yield a correction.
     for(int missing:{0,1,2}){

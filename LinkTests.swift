@@ -145,7 +145,30 @@ final class SimCapture:GuestCapture {
         }
     }
     static func badCode(){wrong.join(socket(),code:secret=="0000" ? "0001":"0000")}
+    static func webPackets() {
+        for rate in [44100,48000,96000] {
+            let encoder=WebEncoder()!
+            var count=0
+            for i in 0..<200 {
+                var block=Data()
+                block.put(100+Double(i)*512/Double(rate))
+                var hz=UInt32(rate),n=UInt32(512)
+                withUnsafeBytes(of:&hz){block.append(contentsOf:$0)}
+                withUnsafeBytes(of:&n){block.append(contentsOf:$0)}
+                block.append(Data(repeating:10,count:2048))
+                precondition(encoder.push(block){frame in
+                    precondition((9...1284).contains(frame.count))
+                    let expected=100-312.0/48000+Double(count)*0.020
+                    precondition(abs(frame.number()-expected)<0.00001)
+                    count+=1
+                })
+            }
+            precondition(count==Int(200*512*50/rate))
+        }
+        print("PASS: browser Opus packet timing including encoder delay at 44.1, 48 and 96 kHz.")
+    }
     static func main(){
+        webPackets()
         precondition(GroupResult.trims([4.3,-18.7],expected:2)==[-4,19])
         precondition(GroupResult.trims([151],expected:1)==nil)
         precondition(!GroupResult.verified([0,7],expected:2))

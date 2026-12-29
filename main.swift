@@ -14,7 +14,7 @@ final class Model: ObservableObject {
         if next == .receive {skipCheck()}
         mode=next
         if next == .receive {listener.detail=""}
-        listener.browse(next == .receive && !active && rooms.members.isEmpty && !rooms.inviting)
+        listener.browse(next == .receive && !active && !rooms.occupied)
     }
     func endRoom(){
         guard !busy else{return}
@@ -23,7 +23,7 @@ final class Model: ObservableObject {
     }
     func startListening(){
         guard mode == .receive,!sleeping,!active,!busy,!rooms.live,!listener.active else{return}
-        guard !rooms.inviting,rooms.members.isEmpty else{return}
+        guard !rooms.occupied else{return}
         listener.start()
     }
     let rooms=Rooms()
@@ -136,7 +136,7 @@ final class Model: ObservableObject {
     var checkForUpdates: () -> Void = {}
     var updateHint: String? {
         if busy || countdown > 0 {return "Wait for speaker setup to finish before updating."}
-        if listener.active || rooms.live || rooms.inviting || !rooms.members.isEmpty {
+        if listener.active || rooms.live || rooms.occupied {
             return "Leave or end the room before updating."
         }
         if active && hasPlayback {return "Pause playback before updating."}
@@ -554,7 +554,7 @@ final class Model: ObservableObject {
             self.engine.stop()
             DispatchQueue.main.async {
                 self.active = false
-                if self.mode == .receive && !self.sleeping && !self.rooms.inviting && self.rooms.members.isEmpty {
+                if self.mode == .receive && !self.sleeping && !self.rooms.occupied {
                     self.listener.browse(true)
                 }
                 self.hasPlayback = false

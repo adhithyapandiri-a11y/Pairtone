@@ -296,13 +296,15 @@ private struct WiFiView:View {
     @ObservedObject var rooms:Rooms
     var body:some View {
         VStack(spacing:9) {
-            if !m.checkingGroup {
+            if rooms.webOpen {
+                webRoom
+            }else if !m.checkingGroup {
                 VStack(alignment:.leading,spacing:9) {
                     HStack{
                         Label(rooms.members.isEmpty ? "Host a room":"Room · \(rooms.members.count)/4",systemImage:"person.2.fill")
                             .font(.system(size:16,weight:.semibold))
                         Spacer()
-                        if rooms.inviting || !rooms.members.isEmpty {
+                        if rooms.occupied {
                             Button("End room"){m.endRoom()}.buttonStyle(.plain).foregroundStyle(amber)
                         }
                     }
@@ -316,11 +318,19 @@ private struct WiFiView:View {
                         Text("In Join, guests choose "+rooms.name+" and enter this code. It expires in 2 minutes.")
                             .fixedSize(horizontal:false,vertical:true)
                     } else if rooms.members.count<4 {
-                        if rooms.members.isEmpty {
-                            Text("Invite up to four Macs on this Wi-Fi. Guests listen unless you allow them to share.")
+                        if rooms.members.isEmpty && !rooms.inviting {
+                            Button {rooms.openWeb()} label:{
+                                Label("Create web room",systemImage:"globe")
+                                    .font(.system(size:14,weight:.semibold))
+                                    .frame(maxWidth:.infinity,minHeight:39)
+                                    .lens(Capsule(),tint:Color.teal.opacity(0.8)).contentShape(Capsule())
+                            }.buttonStyle(Press())
+                            Text("Up to 32 browsers, anywhere. Audio passes through a live relay. Listeners need only the code.")
+                            Divider()
+                            Text("Or invite up to four Macs on this Wi-Fi with the app.")
                         }
                         Button {rooms.invite()} label:{
-                            Label(rooms.inviting ? "Opening…" : rooms.members.isEmpty ? "Create room":"New invite code",
+                            Label(rooms.inviting ? "Opening…" : rooms.members.isEmpty ? "Create local room":"New invite code",
                                   systemImage:"person.badge.plus")
                                 .font(.system(size:14,weight:.semibold))
                                 .frame(maxWidth:.infinity,minHeight:39)
@@ -342,12 +352,51 @@ private struct WiFiView:View {
                     }
                 }.disabled(m.busy)
             }
-            if !rooms.live && !m.checkingGroup && !rooms.members.isEmpty {sharingPanel}
+            if !rooms.live && !m.checkingGroup && (rooms.available || !rooms.members.isEmpty) {sharingPanel}
         }
+    }
+    private var webRoom:some View {
+        VStack(alignment:.leading,spacing:12){
+            HStack {
+                Label("Web room",systemImage:"globe").font(.system(size:16,weight:.semibold))
+                Spacer()
+                Button("End room"){m.endRoom()}.buttonStyle(.plain).foregroundStyle(amber)
+            }
+            if rooms.webCode.isEmpty {
+                Label("Opening web room…",systemImage:"network")
+            }else{
+                HStack{
+                    Text(rooms.webCode).tracking(5).font(.system(size:27,weight:.semibold,design:.monospaced))
+                        .foregroundStyle(seafoam).textSelection(.enabled)
+                    Spacer()
+                    Button(rooms.webLocked ? "Unlock":"Lock room"){rooms.setWebLock(!rooms.webLocked)}
+                        .buttonStyle(.bordered)
+                }
+                SwiftUI.Link(WebHost.site.replacingOccurrences(of:"https://",with:""),destination:URL(string:WebHost.site)!)
+                    .foregroundStyle(seafoam)
+                HStack{
+                    Label("\(rooms.listeners) of 32 listening",systemImage:"person.2")
+                    Spacer()
+                    Button("Copy invite"){
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString("Join Pairtone at "+WebHost.site+" with code "+rooms.webCode,forType:.string)
+                    }.buttonStyle(.bordered)
+                }
+                Text(rooms.webLocked ? "Locked. Current listeners stay connected." :
+                     "Anyone with the code can join over the internet. Lock the room once everyone is in.")
+                if !rooms.available {Text("Waiting for a listener before sharing.").foregroundStyle(seafoam)}
+            }
+        }.font(.system(size:13,weight:.medium)).foregroundStyle(soft)
+            .fixedSize(horizontal:false,vertical:true).frame(maxWidth:.infinity,alignment:.leading)
+            .padding(17).pane(23).disabled(m.busy)
     }
     private var sharingPanel:some View {
             VStack(alignment:.leading,spacing:10){
-                if rooms.live || m.checkingGroup {
+                if rooms.webOpen {
+                    Text(rooms.live ? "Web listeners hear this Mac. Timing adjusts silently." :
+                         "All listeners will hear this Mac’s system audio, including calls and alerts.")
+                        .font(.system(size:12.5)).fixedSize(horizontal:false,vertical:true)
+                }else if rooms.live || m.checkingGroup {
                     if m.checkingGroup {
                         Text("Keep the room quiet. The second pass checks each Mac against the sender.").foregroundStyle(soft)
                     }else if rooms.members.contains(where:{!$0.ready}){
@@ -392,7 +441,7 @@ private struct WiFiView:View {
                         .contentShape(Capsule())
                 }.buttonStyle(Press()).disabled(m.busy || (!rooms.live && !rooms.readyToShare))
                 }
-                if rooms.available && !m.checkingGroup {
+                if rooms.available && !rooms.webOpen && !m.checkingGroup {
                     Text(m.selected.isEmpty || m.localOnly ? "This Mac + paired Macs":"This Mac + "+m.name+" + paired Macs")
                         .font(.caption).foregroundStyle(seafoam).lineLimit(1)
                 }
@@ -412,7 +461,7 @@ private struct ListenPanel:View {
                     Label(listener.active ? listener.host:"Join a room",systemImage:"person.2.fill")
                         .font(.system(size:18,weight:.semibold)).lineLimit(1)
                     Spacer()
-                    if !listener.active && !m.active && rooms.members.isEmpty && !rooms.inviting {
+                    if !listener.active && !m.active && !rooms.occupied {
                         Button {listener.detail="";listener.browse(false);listener.browse(true)} label:{Image(systemName:"arrow.clockwise")}
                             .buttonStyle(.plain).help("Refresh rooms").accessibilityLabel("Refresh rooms")
                     }
@@ -442,7 +491,7 @@ private struct ListenPanel:View {
                             .frame(maxWidth:.infinity,minHeight:36).lens(Capsule())
                             .contentShape(Capsule()).foregroundStyle(amber)
                     }.buttonStyle(Press())
-                }else if rooms.inviting || !rooms.members.isEmpty {
+                }else if rooms.occupied {
                     Text("End your room in Host before joining another Mac.").foregroundStyle(amber)
                 }else if m.active {
                     Text("Pause playback and turn off local routing above before joining.").foregroundStyle(amber)
@@ -659,7 +708,7 @@ struct Content: View {
                     }.buttonStyle(.plain).foregroundStyle(seafoam)
                 }
             } else if m.active {
-                Label(rooms.live ? "Sharing with paired Macs" : "Routing to this Mac",systemImage:"speaker.wave.2")
+                Label(rooms.live ? (rooms.webOpen ? "Sharing with web listeners":"Sharing with paired Macs") : "Routing to this Mac",systemImage:"speaker.wave.2")
                     .foregroundStyle(seafoam)
                 Text("Pause playback before turning routing off. macOS will resume at its own volume.")
             } else {

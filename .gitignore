@@ -7,3 +7,10 @@ DerivedData/
 xcuserdata/
 *.xcuserstate
 /Pairing/target/
+
+/WebReceiver/node_modules/
+
+/Relay/node_modules/
+/Relay/.wrangler/
+/Relay/.dev.vars
+/WebReceiver/dist/

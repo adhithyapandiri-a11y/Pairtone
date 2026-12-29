@@ -1,0 +1,14 @@
+{
+  "name": "pairtone-receiver",
+  "private": true,
+  "scripts": {
+    "build": "mkdir -p dist && cp index.html mark.svg style.css notices.txt dist/ && esbuild receiver.js --bundle --platform=browser --target=safari15,chrome100 --minify --outfile=dist/receiver.js",
+    "test": "node timing.test.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  },
+  "dependencies": {
+    "opus-decoder": "0.7.12"
+  }
+}

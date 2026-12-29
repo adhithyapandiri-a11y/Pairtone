@@ -1,0 +1,56 @@
+:root{color-scheme:dark;--mint:#7affda;--soft:#b2b9bd;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#f6f8f8;background:#090c0e}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;min-height:100svh;display:grid;grid-template-rows:auto 1fr;background:radial-gradient(ellipse at 49% 38%,#17353188,transparent 54%),linear-gradient(140deg,#11161a 0%,transparent 48%,#0d1215)}
+header,.brand,button,.note,.level,#status{display:flex;align-items:center}
+header{padding:clamp(22px,3.2vw,44px) clamp(22px,4.5vw,80px);justify-content:space-between}
+.brand{gap:10px;font-size:24px;font-weight:690;letter-spacing:-1px}
+svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;width:20px;height:20px}
+button,input{font:inherit;color:inherit}
+button{justify-content:center;gap:8px;cursor:pointer;border:none;background:none;border-radius:50px;min-height:44px;font-weight:560;transition:background .18s,transform .18s,color .18s}
+button:hover{transform:translateY(-1px);background:#ffffff10}
+button:active{transform:scale(.97)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--mint);outline-offset:4px}
+#help{font-size:14px;color:#cdd5d6;padding:0 14px;margin-right:-12px}
+main{width:min(446px,calc(100% - 36px));justify-self:center;align-self:center;text-align:center;padding:20px 0 clamp(36px,12vh,150px)}
+section,dialog{border-radius:34px;border:1px solid #ffffff20;box-shadow:0 32px 80px -24px #000a,inset 0 1px 1px #fff2;background:linear-gradient(155deg,#ffffff09,transparent 45%),#171d20d9;padding:30px clamp(22px,5vw,40px) 38px;overflow:hidden;backdrop-filter:blur(25px)}
+.display{position:relative;height:136px;margin:0 -18px 18px;background:radial-gradient(ellipse closest-side,#2b9f8529,transparent)}
+canvas{width:100%;height:100%}
+h1,h2{margin:0;font-weight:630;letter-spacing:-1.4px;line-height:1.2;font-size:clamp(30px,5vw,36px)}
+p{margin:10px 0 0;font-size:15px;color:var(--soft)}
+.digits{position:relative;margin:31px auto 24px}
+#code{width:100%;height:100%;position:absolute;inset:0;opacity:0;font-size:20px;cursor:text;z-index:1}
+#cells{display:flex;gap:clamp(5px,1.4vw,8px)}
+#cells span{display:grid;place-items:center;background:#080c0f99;border:1px solid #ffffff1c;box-shadow:inset 0 2px 4px #0002;border-radius:14px;flex:1;height:clamp(53px,14vw,68px);font-size:29px;font-variant-numeric:tabular-nums;font-weight:550;transition:border-color .2s}
+#cells span:nth-child(3){margin-right:clamp(4px,1vw,10px)}
+#cells span:empty:after{content:"";width:8px;height:8px;border-radius:50%;background:#566061}
+#code:focus+#cells .cursor{border-color:var(--mint);box-shadow:0 0 0 3px #7affda13}
+#code:focus+#cells .cursor:empty:after{background:var(--mint);height:24px;width:2px}
+#error{margin:-6px 0 18px;color:#ffbc9c;font-size:14px}
+.primary,#leave{width:100%;height:54px}
+.primary{background:var(--mint);color:#06221d;font-weight:650;box-shadow:0 5px 20px #6bffdb13,inset 0 1px #ffffff60}
+.primary:hover{background:#9dffe5}
+.primary:disabled{opacity:.7;cursor:progress}
+.note{justify-content:center;margin-top:24px;gap:8px;font-size:13px;color:#9ba9a9}
+.note svg{width:16px;flex:none}
+#status{justify-content:center;gap:8px;font-size:14px}
+#status:before{content:"";border-radius:50%;width:7px;height:7px;background:#e9c684}
+#status.good:before{background:var(--mint);box-shadow:0 0 8px #7affda66}
+#resume{margin-top:16px}
+.level{gap:12px;margin:28px 0 20px}
+#mute{width:46px;flex:none;background:#ffffff0d}
+#mute svg{width:22px;height:22px}
+#volume{width:100%;height:38px;cursor:pointer;accent-color:var(--mint);min-width:0}
+output{font-size:14px;min-width:40px;font-variant-numeric:tabular-nums}
+#leave{border:1px solid #ffffff24}
+dialog{width:min(430px,calc(100% - 32px));background:#191f22;padding:32px}
+dialog::backdrop{background:#050708b8;backdrop-filter:blur(8px)}
+#close{position:absolute;top:18px;right:18px;width:44px}
+h2{font-size:26px;letter-spacing:-.6px}
+ol{padding-left:20px;font-size:15px}
+li{margin:16px 0;padding-left:6px}
+li::marker{color:var(--mint)}
+dialog p{font-size:13px}
+[hidden]{display:none!important}
+@media(max-height:680px){.display{height:86px}main{padding-block:8px 28px}header{padding-block:12px}}
+@media(max-width:400px){p{font-size:14px}.note{font-size:12px}.brand{font-size:21px}section{border-radius:28px}}
+@media(prefers-reduced-motion:no-preference){main{animation:enter .5s ease-out both}@keyframes enter{from{transform:translateY(8px);opacity:0}}}

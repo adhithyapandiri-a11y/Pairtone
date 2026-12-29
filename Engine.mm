@@ -104,7 +104,8 @@ struct Player {
         int correction=desired.load();
         delay.aim(correction);
         bool live=!test && feed && (feed->epoch.load()&1);
-        buffer.aim(live?frames(relay::leadTime,rate):0);
+        const double leadSeconds=live?feed->lead(rate):0;
+        buffer.aim(frames(leadSeconds,rate));
         int command=groupToken.load();
         if(command!=token){cursor=0;token=command;}
         int peers=command&7;
@@ -117,7 +118,7 @@ struct Player {
             return relay::RoomMix::limit(raw+mixer->samples[i][c]);
         };
         if(live && time>0){
-            double when=time+latency+relay::leadTime+std::max(0,correction)/rate;
+            double when=time+latency+leadSeconds+std::max(0,correction)/rate;
             if(peers){
                 // Only the selected receiver gets the downward sweep.
                 for(int i=0;i<n;i+=relay::capacity){
@@ -359,6 +360,7 @@ struct Session {
     return _pipe->room && slot>=0 && slot<4 &&
         _pipe->room->guests[slot].accept(data.bytes,data.length,shift);
 }
+- (void)setInternet:(BOOL)enabled {_pipe->internet=bool(enabled);}
 - (void)setSilent:(BOOL)silent {_pipe->silent=bool(silent);}
 - (NSData*)take:(uint8_t*)target {
     auto b=_pipe->next();

@@ -11,7 +11,7 @@ export RUSTFLAGS="--remap-path-prefix=$HOME=/home/build --remap-path-prefix=$PWD
 cargo build --manifest-path Pairing/Cargo.toml --locked --release --target aarch64-apple-darwin --target x86_64-apple-darwin
 args=(-O2 -std=c++20 -fobjc-arc)
 frameworks=(-framework CoreAudio -framework Accelerate)
-sources=(Shortcuts.swift Volume.swift AutoSync.swift Link.swift Sender.swift Receive.swift)
+sources=(Shortcuts.swift Volume.swift AutoSync.swift Link.swift WebHost.swift Sender.swift Receive.swift)
 swiftc Shortcuts.swift Volume.swift AutoSync.swift AutoTests.swift -o "$tmp/auto-tests"
 "$tmp/auto-tests"
 clang++ Tests.mm "${args[@]}" -framework Foundation "${frameworks[@]}" -o "$tmp/tests"

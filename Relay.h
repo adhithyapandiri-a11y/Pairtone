@@ -2,6 +2,7 @@
 NS_ASSUME_NONNULL_BEGIN
 // Exactly one consumer drains each feed, on the transport queue.
 @interface PTFeed : NSObject
+- (void)setInternet:(BOOL)enabled;
 - (void)setSharing:(BOOL)enabled;
 - (void)prepareRoom;
 #ifdef PAIRTONE_TEST
