@@ -2,22 +2,17 @@ import Foundation
 
 @main struct Tests {
     static func main(){
-        func key(_ code:Int,_ flags:Int,_ modified:Bool=false)->VolumeKey? {
-            VolumeKey.decode(subtype:8,data:(code<<16)|flags,modified:modified)
-        }
-        precondition(key(0,0xa00) == .step(5))
-        precondition(key(1,0xa00) == .step(-5))
-        precondition(key(1,0xa01) == .step(-5))
-        precondition(key(0,0xb00) == .release && key(1,0xb00) == .release)
-        precondition(key(7,0xa00) == .mute && key(7,0xb00) == .release)
-        precondition(key(7,0xa01) == .release && key(7,0xa00,true)==nil)
-        precondition(key(2,0xa00)==nil && key(0,0xa00,true)==nil)
+        let quiet=HardwareLevel(30,false),loud=HardwareLevel(90,false),muted=HardwareLevel(80,true)
+        precondition(quiet.starting(at:loud)==quiet && loud.starting(at:quiet)==quiet)
+        precondition(muted.starting(at:quiet)==HardwareLevel(30,true))
+        precondition(loud.starting(at:muted)==muted)
+        print("PASS: linking never raises volume or unmutes a device.")
         var direct=Mix()
         direct.set(.master,30)
         direct.set(.mac,65)
         direct.toggle(.bluetooth)
         let original=direct.saved
-        for flag in [0xa00,0xa01,0xa01,0xb00] {direct.handleMasterKey(key(7,flag)!)}
+        direct.handleMasterKey(.mute)
         precondition(direct.muted(.master) && direct.gain(.mac)==0)
         direct.handleMasterKey(.mute)
         precondition(direct.saved==original)
@@ -30,15 +25,16 @@ import Foundation
         precondition(direct.level(.master)==100)
         for _ in 0..<80 {direct.handleMasterKey(.step(-5))}
         precondition(direct.level(.master)==0 && direct.muted(.bluetooth))
-        print("PASS: mute, hold suppression, balance restoration, unmute and rapid volume steps.")
-        precondition(VolumeKey.decode(subtype:1,data:0xa00,modified:false)==nil)
-        print("PASS: volume up, down, repeat, release and unrelated key pass-through.")
+        print("PASS: fallback shortcuts, master mute, balance restoration and volume steps.")
         var mix=Mix()
         precondition(mix.gain(.mac)==1 && mix.gain(.bluetooth)==1 && mix.canMeasure)
         mix.set(.master,50)
         mix.set(.mac,40)
         mix.set(.bluetooth,120)
         precondition(mix.gain(.mac)==0.2 && mix.gain(.bluetooth)==0.5)
+        precondition(mix.gain(.mac,linked:.mac)==0.4 && mix.gain(.bluetooth,linked:.mac)==0.5)
+        precondition(mix.gain(.mac,linked:.bluetooth)==0.2 && mix.gain(.bluetooth,linked:.bluetooth)==1)
+        print("PASS: hardware gain applied exactly once on either linked output.")
         mix.toggle(.mac)
         precondition(mix.gain(.mac)==0 && mix.gain(.bluetooth)==0.5 && !mix.canMeasure)
         mix=Mix(saved:mix.saved)

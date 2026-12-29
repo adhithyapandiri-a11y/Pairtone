@@ -2,7 +2,25 @@ import Foundation
 import Network
 import CryptoKit
 
+// Use a stable Bonjour type across updates. macOS can cache a previous
+// installation's declared types. Identify 2.2 hosts separately from 2.1
+// receiver advertisements and keep their session keys protocol-specific.
 let service = "_pairtone3._tcp"
+enum RoomListing {
+    static let prefix="Room 2.2 · "
+    static func advertise(_ name:String)->String {
+        var value=prefix
+        for ch in name {
+            if value.utf8.count+String(ch).utf8.count>63 {break}
+            value.append(ch)
+        }
+        return value
+    }
+    static func host(_ serviceName:String)->String? {
+        guard serviceName.hasPrefix(prefix),serviceName != prefix else{return nil}
+        return String(serviceName.dropFirst(prefix.count))
+    }
+}
 let transport = DispatchQueue(label:"local.pairtone.link",qos:.userInitiated)
 private let scale:Double = {
     var tb=mach_timebase_info_data_t()
@@ -23,6 +41,7 @@ func parameters(localTest:Bool=false)->NWParameters {
     let tcp=NWProtocolTCP.Options()
     tcp.noDelay=true
     let p=NWParameters(tls:nil,tcp:tcp)
+    p.serviceClass = .interactiveVoice
     p.acceptLocalOnly=true
     if localTest {p.requiredInterfaceType = .loopback}
     return p
@@ -48,17 +67,22 @@ struct ClockFit {
         guard rtt>=0,rtt<0.30,d>=a,c>=b,offset.isFinite else{return}
         samples.append((rtt,offset))
         if samples.count>16 {samples.removeFirst()}
-        guard samples.count>=3 else{return}
+        // Several probes before admitting a guest keep a single slow
+        // Bonjour/TCP startup exchange from determining its initial offset.
+        guard samples.count>=7 else{return}
         let best=samples.sorted{$0.rtt<$1.rtt}.prefix(3)
         let aim=best.map{$0.offset}.sorted()[1]
         roundTrip=best[0].rtt
-        if let old=shift,abs(aim-old)<0.02 {
-            shift=old+min(0.00015,max(-0.00015,(aim-old)*0.2))
+        if let old=shift {
+            // Never jump the playhead because of a burst of asymmetric
+            // probes. The renderer tracks small changes continuously.
+            let limit=abs(aim-old)>0.003 ? 0.0005:0.00015
+            shift=old+min(limit,max(-limit,(aim-old)*0.2))
         }else{shift=aim}
     }
 }
 
-enum Kind:UInt8 {case ping=1,pong,format,audio,paused,ready}
+enum Kind:UInt8 {case ping=1,pong,format,audio,paused,ready,pending,permission,contributing,upstream}
 
 // The PIN is used only by SPAKE2. Establish fresh directional keys for
 // every TCP connection. The first authenticated record confirms the key.
@@ -85,7 +109,7 @@ private final class Pairing {
         guard pt_pair_finish(handle,Array(message),&secret) else{return false}
         let key=SymmetricKey(data:secret)
         func derive(_ sending:Bool)->SymmetricKey {
-            HKDF<SHA256>.deriveKey(inputKeyMaterial:key,salt:Data("Pairtone/3".utf8),
+            HKDF<SHA256>.deriveKey(inputKeyMaterial:key,salt:Data("Pairtone/4".utf8),
                 info:Data((sending ? "send":"receive").utf8),outputByteCount:32)
         }
         tx=derive(sender)
@@ -167,8 +191,8 @@ final class Link {
     }
     func send(_ kind:Kind,_ data:Data=Data()){
         guard !done,established else{return}
-        if pending>=24 && kind == .audio {return}
-        guard pending<48,data.count<=4112 else{end("Network stalled.");return}
+        if pending>=64 && (kind == .audio || kind == .upstream) {return}
+        guard pending<80,data.count<=4112 else{end("Network stalled.");return}
         record(Data([kind.rawValue])+data)
     }
     private func record(_ plain:Data){

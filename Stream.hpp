@@ -1,6 +1,7 @@
 #pragma once
 #include <bit>
 #include <array>
+#include <memory>
 #include <cmath>
 #include <cstdint>
 #include <atomic>
@@ -11,7 +12,8 @@
 // Single-producer/single-consumer queues on both sides of the network.
 // No allocation, locks, Objective-C calls or sockets in either audio callback.
 namespace relay {
-constexpr double leadTime = .240;
+// Leave enough room for network bursts even with a -150 ms peer trim.
+constexpr double leadTime = .360;
 constexpr unsigned capacity = 1024;
 struct Block {
     double when;       // Presentation in seconds on the sender's monotonic clock.
@@ -36,17 +38,16 @@ struct Queue {
         return t==head.load()?nullptr:&data[t%depth];
     }
     void pop(){++tail;}
-    bool accept(const void* raw,size_t len,double shift){
-        if(len<20 || len>sizeof(Block) || !std::isfinite(shift))return false;
+    Block* copyBlock(const void* raw,size_t len,double shift){
+        if(len<20 || len>sizeof(Block) || !std::isfinite(shift))return nullptr;
         Block* b=reserve();
-        if(!b)return false;
+        if(!b)return nullptr;
         memcpy(b,raw,len);
         if(!b->count || b->count>capacity || b->size()!=len ||
-           b->rate<32000 || b->rate>192000 || !std::isfinite(b->when))return false;
+           b->rate<32000 || b->rate>192000 || !std::isfinite(b->when))return nullptr;
         b->when+=shift;
-        if(!std::isfinite(b->when))return false;
-        publish();
-        return true;
+        if(!std::isfinite(b->when))return nullptr;
+        return b;
     }
 };
 inline double tickScale(){
@@ -54,7 +55,134 @@ inline double tickScale(){
     mach_timebase_info(&tb);
     return double(tb.numer)/tb.denom/1e9;
 }
+struct Playout : Queue {
+    std::atomic<float> volume{0};
+    float gain=0;
+    // Writer-owned timing state. An input packet's timestamp is a clock
+    // measurement, not a command to insert silence at every correction.
+    struct Span {double end;bool continuous;};
+    std::array<Span,depth> spans{};
+    double previousEnd=NAN,previousRawEnd=NAN;
+    uint32_t previousRate=0;
+    void breakStream(){previousRate=0;}
+    bool accept(const void* raw,size_t len,double shift){
+        auto b=copyBlock(raw,len,shift);
+        if(!b)return false;
+        const double duration=double(b->count)/b->rate;
+        const double error=b->when-previousEnd;
+        const bool adjacent=previousRate==b->rate &&
+            std::abs(b->when-previousRawEnd)<std::min(.002,duration*.5) &&
+            std::abs(error)<.005;
+        previousRate=b->rate;
+        previousRawEnd=b->when+duration;
+        double span=duration;
+        if(adjacent){
+            // Time stretch by at most 0.25% to follow clock drift. This
+            // retains every sample on either side of a probe adjustment.
+            b->when=previousEnd;
+            span+=duration*std::clamp(error/.16,-.0025,.0025);
+        }
+        previousEnd=b->when+span;
+        spans[head.load()%depth]={previousEnd,adjacent};
+        publish();
+        return true;
+    }
+
+    // Reader-owned state. Use a continuous hardware timeline for small
+    // callback jitter, but re-anchor after an actual device interruption.
+    double nextRender=NAN;
+    float envelope=0;
+    void render(double start,double rate,int count,auto write){
+        const double timeError=start-nextRender;
+        if(std::abs(timeError)<.001){
+            double maxStep=.001*count/rate;
+            start=nextRender+std::clamp(timeError,-maxStep,maxStep);
+        }
+        nextRender=start+count/rate;
+        const float goal=volume.load(),step=float(125/rate),fade=float(1/(.0015*rate));
+        const auto available=head.load();
+        auto index=tail.load();
+        for(int i=0;i<count;i++){
+            const double now=start+i/rate;
+            while(index!=available && now>=spans[index%depth].end){
+                ++index;
+                if(index==available || !spans[index%depth].continuous)envelope=0;
+            }
+            gain+=std::clamp(goal-gain,-step,step);
+            if(index==available || now<data[index%depth].when){
+                envelope=0;
+                write(i,0,0.f);write(i,1,0.f);
+                continue;
+            }
+            const auto& block=data[index%depth];
+            const double end=spans[index%depth].end;
+            const bool following=index+1!=available && spans[(index+1)%depth].continuous;
+            // Fade into and out of actual gaps. Never repeat stale audio.
+            envelope=std::min(1.f,envelope+fade);
+            if(!following)envelope=std::min(envelope,float((end-now)/.0015));
+            const double position=(now-block.when)*block.count/(end-block.when);
+            const unsigned j=std::min(unsigned(position),block.count-1);
+            const float fraction=float(position-j);
+            for(int c=0;c<2;c++){
+                const float a=block.pcm[j][c];
+                const float z=j+1<block.count ? block.pcm[j+1][c] :
+                    following ? data[(index+1)%depth].pcm[0][c] : a;
+                write(i,c,(a+(z-a)*fraction)*(gain*envelope/32768.f));
+            }
+        }
+        tail.store(index);
+    }
+};
+// The transport queue owns the write end. Only the render thread advances
+// the read cursor, including after revocation or a slot being reassigned.
+struct Guest : Playout {
+    std::atomic<unsigned> generation{0},cut{0};
+    unsigned lastGeneration=0;
+    void reset(){
+        breakStream();
+        cut=head.load();
+        ++generation;
+    }
+    void prepare(){
+        auto current=generation.load();
+        if(current!=lastGeneration){
+            unsigned start=cut.load();
+            if(start-tail.load()<=depth)tail=start;
+            gain=envelope=0;
+            nextRender=NAN;
+            lastGeneration=current;
+        }
+    }
+};
+struct RoomMix {
+    std::array<Guest,4> guests;
+    float samples[65536][2];
+    bool mix(double start,double rate,int n){
+        bool used=false;
+        for(auto& voice:guests){
+            voice.prepare();
+            if(!voice.first())continue;
+            if(!used)memset(samples,0,sizeof(samples[0])*n);
+            used=true;
+            voice.volume=1;
+            voice.render(start,rate,n,[&](int i,int c,float v){samples[i][c]+=v;});
+        }
+        return used;
+    }
+    static float limit(float v){
+        // Soft knee for overlapping sources, unity below the knee.
+        auto x=std::abs(v);
+        return x<=0.85f?v:std::copysign(1.f-0.0225f/(x-0.70f),v);
+    }
+};
 struct Feed : Queue {
+    // The guest capture engine never needs a mixer. Publish once and retain
+    // until the owner stops its callback and destroys the feed.
+    std::unique_ptr<RoomMix> room;
+    std::atomic<RoomMix*> mixer{nullptr};
+    void prepareRoom(){
+        if(!room){room=std::make_unique<RoomMix>();mixer=room.get();}
+    }
     std::atomic<unsigned> epoch{0}; // odd while sharing
     std::atomic<bool> silent{true};
     std::array<unsigned,depth> tags{};
@@ -73,7 +201,7 @@ struct Feed : Queue {
             b->count=std::min(count-i,capacity);
             for(unsigned j=0;j<b->count;j++)for(int c=0;c<2;c++){
                 float v=muted?0:read(i+j,c);
-                b->pcm[j][c]=int16_t(std::clamp(v,-1.f,1.f)*32767.f);
+                b->pcm[j][c]=std::isfinite(v)?int16_t(std::clamp(v,-1.f,1.f)*32767.f):0;
             }
             tags[head.load()%depth]=tag;
             targets[head.load()%depth]=target;
@@ -87,31 +215,6 @@ struct Feed : Queue {
             pop();
         }
         return nullptr;
-    }
-};
-struct Playout : Queue {
-    std::atomic<float> volume{0};
-    float gain=0;
-    // Interpolate against the local hardware presentation clock. Late audio
-    // expires instead of playing from the beginning after a Wi-Fi stall.
-    void render(double start,double rate,int count,auto write){
-        float goal=volume.load();
-        for(int i=0;i<count;i++){
-            double now=start+i/rate;
-            Block* b=first();
-            while(b && now>=b->when+b->count/double(b->rate)){pop();b=first();}
-            double t=b?(now-b->when)*b->rate:-1;
-            gain+=std::clamp(goal-gain,float(-125/rate),float(125/rate));
-            for(int c=0;c<2;c++){
-                float sample=0;
-                if(b && t>=0 && t<b->count){
-                    unsigned j=unsigned(t);
-                    float a=b->pcm[j][c],z=b->pcm[std::min(j+1,b->count-1)][c];
-                    sample=(a+(z-a)*(t-j))/32768.f;
-                }
-                write(i,c,sample*gain);
-            }
-        }
     }
 };
 }

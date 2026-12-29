@@ -93,7 +93,7 @@ struct Player {
         ++ticks;
         int n=65536;
         Lane src[2],dest[4];
-        if(mapChannels(output,dest,4,n)!=2*outputs){bad=true;return;}
+        if(mapChannels(output,dest,4,n)!=2*outputs){silenceBuffers(output);bad=true;return;}
         int available=n;
         int inputs=mapChannels(input,src,2,available);
         bool test=measuring.load();
@@ -108,6 +108,14 @@ struct Player {
         int command=groupToken.load();
         if(command!=token){cursor=0;token=command;}
         int peers=command&7;
+        auto mixer=live && !peers ? feed->mixer.load() : nullptr;
+        bool mixed=mixer && time>0 && mixer->mix(time,rate,n);
+        auto source=[&](int i,int c){
+            float raw=!test && inputs==2 && i<available ? src[c][i]:0.f;
+            if(!std::isfinite(raw))raw=0;
+            if(!mixed || !mixer->samples[i][c])return raw;
+            return relay::RoomMix::limit(raw+mixer->samples[i][c]);
+        };
         if(live && time>0){
             double when=time+latency+relay::leadTime+std::max(0,correction)/rate;
             if(peers){
@@ -120,15 +128,12 @@ struct Player {
                     },target);
                 }
             }else{
-                feed->put(when,rate,n,[&](int i,int c){
-                    return inputs==2 && i<available?src[c][i]:0.f;
-                });
+                feed->put(when,rate,n,source);
             }
         }
         float peak=0;
         for(int i=0;i<n;i++){
-            bool pass=!test && inputs==2 && i<available;
-            float l=pass?src[0][i]:0,r=pass?src[1][i]:0;
+            float l=source(i,0),r=source(i,1);
             peak=std::max(peak,std::abs(l)+std::abs(r));
             // Use the same buffer and timing path as real playback. Keep the
             // Bluetooth speaker quiet so it cannot mask the local reference.
@@ -325,6 +330,35 @@ struct Session {
 }
 - (relay::Feed*)pipe {return _pipe.get();}
 - (void)setSharing:(BOOL)enabled {_pipe->enable(enabled);}
+#ifdef PAIRTONE_TEST
+// Synthetic loopback endpoints exercise the shipping feed and render callback
+// without starting a tap, microphone or speaker.
+- (void)injectTone:(double)time {
+    _pipe->put(time,48000,1024,[](int,int){return .2f;});
+}
+- (NSInteger)queuedGuests {
+    int count=0;
+    for(auto& guest:_pipe->room->guests)if(guest.first())++count;
+    return count;
+}
+- (void)renderTestMix:(double)time {
+    auto player=std::make_unique<Player>(48000);
+    auto& p=*player;
+    p.feed=_pipe.get();p.outputs=1;p.gain=1;
+    float host[2048],out[2048]{};
+    std::fill_n(host,2048,.1f);
+    AudioBufferList src={1,{{2,sizeof(host),host}}},dest={1,{{2,sizeof(out),out}}};
+    p.render(&src,&dest,time);
+}
+#endif
+- (void)prepareRoom {_pipe->prepareRoom();}
+- (void)clearGuest:(NSInteger)slot {
+    if(_pipe->room && slot>=0 && slot<4)_pipe->room->guests[slot].reset();
+}
+- (BOOL)mixGuest:(NSData*)data slot:(NSInteger)slot shift:(double)shift {
+    return _pipe->room && slot>=0 && slot<4 &&
+        _pipe->room->guests[slot].accept(data.bytes,data.length,shift);
+}
 - (void)setSilent:(BOOL)silent {_pipe->silent=bool(silent);}
 - (NSData*)take:(uint8_t*)target {
     auto b=_pipe->next();

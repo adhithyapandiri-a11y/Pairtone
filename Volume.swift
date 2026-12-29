@@ -48,8 +48,9 @@ struct Mix: Equatable {
     mutating func toggle(_ fader:Fader) {
         if muted(fader) {mutes.remove(fader)} else {mutes.insert(fader)}
     }
-    func gain(_ speaker:Fader) -> Float {
+    func gain(_ speaker:Fader,linked:Fader?=nil) -> Float {
         if muted(.master) || muted(speaker) {return 0}
+        if linked==speaker {return level(.master)==0 ? 0:Float(level(speaker))/100}
         return Float(level(.master)*level(speaker))/10_000
     }
     mutating func handleMasterKey(_ key:VolumeKey) {
@@ -59,7 +60,6 @@ struct Mix: Equatable {
             // A downward adjustment should never break an intentional silence.
             if delta>0 && muted(.master) {toggle(.master)}
             set(.master,level(.master)+delta)
-        case .release: break
         }
     }
     var canMeasure: Bool { gain(.mac)>0 && gain(.bluetooth)>0 }

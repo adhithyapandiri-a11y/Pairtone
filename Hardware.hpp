@@ -66,6 +66,15 @@ static int mapChannels(const AudioBufferList* list,Lane* lanes,int capacity,int&
     }
     return n;
 }
+// A transient format or timestamp failure must produce silence, never
+// uninitialized device memory, while the control thread tears down the route.
+static void silenceBuffers(AudioBufferList* output){
+    if(!output)return;
+    for(UInt32 i=0;i<output->mNumberBuffers;i++){
+        auto& b=output->mBuffers[i];
+        if(b.mData)memset(b.mData,0,b.mDataByteSize);
+    }
+}
 struct IO {
     ID dev=0; AudioDeviceIOProcID proc=nullptr;
     void start(ID id,AudioDeviceIOProc fn,void* context){

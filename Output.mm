@@ -21,7 +21,7 @@ struct Playback {
                 p.audio.render(stamp->mHostTime*p.scale+p.latency,p.rate,n,
                                [&](int i,int c,float sample){dest[c][i]=sample;});
                 ++p.ticks;
-            }
+            }else{silenceBuffers(output);}
             return noErr;
         },this);
     }

@@ -23,12 +23,13 @@ for arch in arm64 x86_64; do
     rustarch="$arch"
     if [[ "$arch" == "arm64" ]]; then rustarch=aarch64; fi
     pairing="Pairing/target/$rustarch-apple-darwin/release/libpairtone_pairing.a"
-    common=(-target "$platform" -swift-version 5 -import-objc-header Engine.h "${sources[@]}" "${objects[@]}" "$pairing" -lc++ "${frameworks[@]}")
+    common=(-target "$platform" -swift-version 5 -import-objc-header Engine.h "${sources[@]}" "$pairing" -lc++ "${frameworks[@]}")
     if [[ "$arch" == "$(uname -m)" ]]; then
-        swiftc "${common[@]}" LinkTests.swift -o "$tmp/link-tests"
+        clang++ -target "$platform" "${args[@]}" -DPAIRTONE_TEST -c Engine.mm -o "$tmp/TestEngine.o"
+        swiftc -Xcc -DPAIRTONE_TEST "${common[@]}" "$tmp/TestEngine.o" "${objects[1]}" LinkTests.swift -o "$tmp/link-tests"
         "$tmp/link-tests"
     fi
-    swiftc "${common[@]}" -O Glass.swift main.swift -o "$tmp/$arch"
+    swiftc "${common[@]}" "${objects[@]}" -O Glass.swift main.swift -o "$tmp/$arch"
 done
 mkdir -p "$target/Contents/MacOS" "$target/Contents/Resources"
 cp Info.plist "$target/Contents/"

@@ -12,11 +12,17 @@ final class Model: ObservableObject {
         guard next != mode,!listener.active,!busy else{return}
         if next == .receive {skipCheck()}
         mode=next
-        rooms.browse(next == .send)
+        if next == .receive {listener.detail=""}
+        listener.browse(next == .receive && !active && rooms.members.isEmpty && !rooms.inviting)
+    }
+    func endRoom(){
+        guard !busy else{return}
+        stopSharing()
+        rooms.finish()
     }
     func startListening(){
         guard mode == .receive,!sleeping,!active,!busy,!rooms.live,!listener.active else{return}
-        rooms.finish()
+        guard !rooms.inviting,rooms.members.isEmpty else{return}
         listener.start()
     }
     let rooms=Rooms()
@@ -62,17 +68,23 @@ final class Model: ObservableObject {
     }
     private let keys=KeyRouter()
     var showLevel:((Mix)->Void)?
-    func syncKeys() {
-        let next=keys.sync(active:active,busy:busy,wanted:useKeys)
-        if keyMode != next {keyMode=next}
-    }
-    func requestKeys(){
-        let prompt=kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-        let trusted=AXIsProcessTrustedWithOptions([prompt:true] as CFDictionary)
-        if !trusted {
-            NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
-        }
-        syncKeys()
+    private var linked:Fader?
+    func syncKeys(){
+        guard !busy else{return}
+        let previous=linked
+        var incoming:HardwareLevel?
+        var mode=KeyMode.inactive
+        if active && useKeys {
+            (mode,incoming)=keys.sync(bluetooth:localOnly ? nil:selected,saved:HardwareLevel(mix))
+        }else{keys.stop()}
+        linked=keys.output?.lane
+        if keyMode != mode {keyMode=mode}
+        if let value=incoming,value != HardwareLevel(mix) {
+            updateMix(fromSystem:true) {levels in
+                levels.set(.master,value.level)
+                if levels.muted(.master) != value.muted {levels.toggle(.master)}
+            }
+        }else if previous != linked {applyMix()}
     }
     func adjustMaster(_ key:VolumeKey){
         guard active && !busy && useKeys && !selected.isEmpty else{return}
@@ -89,12 +101,16 @@ final class Model: ObservableObject {
     }
     private func applyMix(){
         if rooms.live {rooms.share(engine.feed,mix)}
-        engine.setMacGain(mix.gain(.mac), bluetoothGain:mix.gain(.bluetooth))
+        engine.setMacGain(mix.gain(.mac,linked:linked), bluetoothGain:mix.gain(.bluetooth,linked:linked))
     }
-    private func updateMix(_ change:(inout Mix)->Void){
+    private func updateMix(fromSystem:Bool=false,_ change:(inout Mix)->Void){
         guard !busy && !selected.isEmpty else{return}
         var next=mix
         change(&next)
+        if !fromSystem && HardwareLevel(next) != HardwareLevel(mix) {
+            keys.write(HardwareLevel(next))
+            linked=keys.output?.lane
+        }
         mix=next
         applyMix()
         prefs.set(next.sharedMaster,forKey:masterKey)
@@ -190,7 +206,7 @@ final class Model: ObservableObject {
     }
     func wake(){
         sleeping=false
-        if mode == .send {rooms.browse(true)}
+        if mode == .receive {listener.browse(true)}
         policy.disconnected()
         countdown=0
         refresh()
@@ -240,6 +256,7 @@ final class Model: ObservableObject {
         guard !engine.hasAudio() else{hasPlayback=true;return}
         scanOutputs()
         guard devices.contains(where:{$0["uid"]==uid}) else{return}
+        let currentLink=linked
         let old=mix, next=loadMix(uid), delay=prefs.double(forKey:"offset."+uid)
         skipCheck()
         policy.manual()
@@ -251,7 +268,7 @@ final class Model: ObservableObject {
             let outcome=SpeakerTransition.add(uid,delay:delay,next:next,previous:old){id,ms,levels in
                 self.engine.stop()
                 self.engine.setOffset(ms)
-                self.engine.setMacGain(levels.gain(.mac),bluetoothGain:levels.gain(.bluetooth))
+                self.engine.setMacGain(levels.gain(.mac,linked:currentLink),bluetoothGain:levels.gain(.bluetooth,linked:currentLink))
                 return self.engine.start(id)
             }
             DispatchQueue.main.async {
@@ -441,7 +458,7 @@ final class Model: ObservableObject {
         error=""
         result=""
         guard rooms.canMeasure,mix.gain(.mac)>0 else{
-            error="Wait for pairing and unmute the master, this Mac and all receiving Macs."
+            error="Admit or remove pending guests, stop guest sharing and unmute all outputs."
             return
         }
         guard !engine.hasAudio(),!PTEngine.microphoneBusy() else{
@@ -526,6 +543,9 @@ final class Model: ObservableObject {
             self.engine.stop()
             DispatchQueue.main.async {
                 self.active = false
+                if self.mode == .receive && !self.sleeping && !self.rooms.inviting && self.rooms.members.isEmpty {
+                    self.listener.browse(true)
+                }
                 self.hasPlayback = false
                 self.error = reason
                 self.result = ""
@@ -537,7 +557,7 @@ final class Model: ObservableObject {
     func shutdown(){
         listener.stop()
         rooms.finish()
-        _=keys.sync(active:false,busy:false,wanted:false)
+        keys.stop()
         if stage == 3 || stage == 4 || checkingGroup {engine.cancel()}
         queue.sync {engine.stop()}
     }
@@ -650,10 +670,14 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
         if (CommandLine.arguments.contains("--resume-audio") || CommandLine.arguments.contains("--resume-local")) && !model.selected.isEmpty {
             model.start(calibrate:false)
         }
+        let volumeTimer=Timer(timeInterval:0.08,repeats:true){[weak self] _ in
+            if let self,self.model.active && self.model.useKeys {self.model.syncKeys()}
+        }
+        volumeTimer.tolerance=0.02
+        RunLoop.main.add(volumeTimer,forMode:.common)
         let refreshTimer = Timer(timeInterval:0.7,repeats:true){[weak self] _ in
             guard let self else{return}
             if self.model.active || self.window.isVisible || !self.model.autoID.isEmpty {self.model.refresh()}
-            if self.model.active {self.model.syncKeys()}
             if self.transient {
                 if self.window.isKeyWindow || !self.window.isVisible { self.transient=false }
                 else if self.model.countdown==0 && !self.model.busy {
@@ -667,6 +691,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
         timer=refreshTimer
         RunLoop.main.add(refreshTimer,forMode:.common)
     }
+    private var lastMode:PanelMode?
     private func fitPanel(){
         guard let scroll=window.contentView as? NSScrollView,
               let host=scroll.documentView as? GlassHost else{return}
@@ -683,12 +708,17 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
             f.origin.y=max(top-visible,(screen?.visibleFrame.minY ?? 0)+7)
             window.setFrame(f,display:true)
         }
+        if lastMode != model.mode {
+            lastMode=model.mode
+            scroll.contentView.scroll(to:.zero)
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
     }
     func updateIcon(){
         let listening=model.listener.active
-        let symbol=listening ? "hifispeaker.fill" : model.active ? "waveform.circle.fill":"waveform"
+        let symbol=model.listener.contributing ? "waveform.circle.fill":listening ? "hifispeaker.fill" : model.active ? "waveform.circle.fill":"waveform"
         status.button?.image = NSImage(systemSymbolName:symbol,accessibilityDescription:"Pairtone")
-        status.button?.toolTip = listening ? "Pairtone · "+model.listener.state.rawValue : "Pairtone"
+        status.button?.toolTip = model.listener.contributing ? "Pairtone · Sharing this Mac’s audio":listening ? "Pairtone · "+model.listener.state.rawValue : "Pairtone"
     }
     @objc func sleeping(){model.willSleep()}
     @objc func waking(){model.wake()}
@@ -697,6 +727,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
             let frame=screen.visibleFrame
             window.setFrameTopLeftPoint(NSPoint(x:max(frame.minX+5,min(frame.maxX-399,bar.frame.midX-196)),y:frame.maxY-7))
         }else{window.center()}
+        lastMode=nil
         fitPanel()
         if activate {
             transient=false

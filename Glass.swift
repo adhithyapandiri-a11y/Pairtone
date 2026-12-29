@@ -34,7 +34,7 @@ private struct Pane: View {
                 } else {
                     shape.fill(.ultraThinMaterial)
                 }
-                shape.fill(Color.black.opacity(contrast == .increased ? 0.75 : 0.53))
+                shape.fill(Color.black.opacity(contrast == .increased ? 0.82 : 0.66))
                 shape.fill(LinearGradient(colors:[.white.opacity(0.06),.clear,.black.opacity(0.06)],
                                           startPoint:.topLeading,endPoint:.bottomTrailing))
             }
@@ -189,8 +189,8 @@ private struct AudioTile: View {
             }.padding(.bottom,3)
             if !isMac && m.devices.count>1 {
                 Menu {
-                    ForEach(m.devices.indices,id:\.self){ i in
-                        Button(m.devices[i]["name"] ?? ""){m.choose(m.devices[i]["uid"] ?? "")}
+                    ForEach(m.devices.compactMap{$0["uid"]},id:\.self){ uid in
+                        Button(m.devices.first{$0["uid"]==uid}?["name"] ?? "Bluetooth speaker"){m.choose(uid)}
                     }
                 } label:{Text(name).lineLimit(1)}.disabled(m.active || m.busy)
             } else {
@@ -244,12 +244,36 @@ private struct RemoteTile:View {
                     Image(systemName:room.muted ? "speaker.slash.fill":"laptopcomputer")
                         .foregroundStyle(room.muted ? amber:seafoam).font(.system(size:17))
                 }.buttonStyle(Press()).disabled(!room.ready).accessibilityLabel((room.muted ? "Unmute ":"Mute ")+room.name).help("Toggle receiver mute")
-                Text(room.name).lineLimit(1).fontWeight(.semibold)
+                Text(room.name).lineLimit(1).fontWeight(.semibold).help(room.name)
                 Spacer()
-                Text(room.ready ? (room.muted ? "Muted":"\(room.level)%"):"Pairing…").foregroundStyle(seafoam)
-                Button {rooms.remove(room.id)} label:{Image(systemName:"xmark.circle")}.buttonStyle(.plain).accessibilityLabel("Disconnect "+room.name).help("Disconnect")
+                Text(room.ready ? (room.muted ? "Muted":"\(room.level)%"):"Waiting").foregroundStyle(seafoam)
+                if room.ready {
+                    Button {rooms.remove(room.id)} label:{
+                        Image(systemName:"xmark.circle").frame(width:24,height:24).contentShape(Circle())
+                    }.buttonStyle(.plain).accessibilityLabel("Disconnect "+room.name).help("Disconnect")
+                }
             }
-            if room.ready {
+            if !room.ready {
+                HStack {
+                    Text("Wants to join").foregroundStyle(soft)
+                    Spacer()
+                    Button("Decline"){rooms.remove(room.id)}.buttonStyle(.plain)
+                    Button {set{$0.ready=true}} label:{
+                        Text(rooms.live ? "Admit to live audio":"Admit").fontWeight(.semibold)
+                            .padding(.horizontal,12).frame(height:30).lens(Capsule(),tint:Color.teal.opacity(0.76))
+                            .contentShape(Capsule())
+                    }.buttonStyle(Press())
+                }
+            }else{
+                HStack{
+                    Label(room.contributing ? "Sharing audio" : room.allowed ? "Can share audio":"Listen only",
+                          systemImage:room.contributing ? "waveform":"person")
+                        .foregroundStyle(room.contributing ? seafoam:soft)
+                    Spacer()
+                    Toggle("Allow sharing",isOn:Binding(get:{room.allowed},set:{v in set{$0.allowed=v}}))
+                        .toggleStyle(.switch).controlSize(.small).tint(seafoam)
+                        .accessibilityLabel("Allow "+room.name+" to share audio")
+                }.font(.system(size:12,weight:.medium))
                 LevelBar(name:room.name,percent:room.level,color:seafoam,muted:room.muted){level in set{$0.level=level}}
                 HStack {
                     if let gap=room.checkedGap {
@@ -272,45 +296,64 @@ private struct WiFiView:View {
     @ObservedObject var rooms:Rooms
     var body:some View {
         VStack(spacing:9) {
-            if rooms.members.count<4 && !m.checkingGroup {
-                VStack(alignment:.leading,spacing:10){
-                    HStack {
-                        Label("Nearby Macs",systemImage:"wifi").font(.system(size:16,weight:.semibold))
+            if !m.checkingGroup {
+                VStack(alignment:.leading,spacing:9) {
+                    HStack{
+                        Label(rooms.members.isEmpty ? "Host a room":"Room · \(rooms.members.count)/4",systemImage:"person.2.fill")
+                            .font(.system(size:16,weight:.semibold))
                         Spacer()
-                        Button {rooms.browse(false);rooms.browse(true)} label:{Image(systemName:"arrow.clockwise")}.buttonStyle(.plain).help("Search again")
-                    }
-                    if let selected=rooms.selection {
-                        Menu {
-                            ForEach(rooms.choices){item in Button(item.name){rooms.target=item.name;rooms.code=""}}
-                        } label:{Text(selected.name).lineLimit(1)}
-                        HStack {
-                            TextField("4-digit code",text:$rooms.code)
-                                .font(.system(size:13,design:.monospaced))
-                                .textFieldStyle(.roundedBorder)
-                                .onChange(of:rooms.code){_,v in rooms.code=PairCode.clean(v)}
-                            Button(rooms.live ? "Pair & share":"Pair"){
-                                rooms.pair(selected,rooms.code)
-                                rooms.code=""
-                            }.disabled(!PairCode.valid(rooms.code)).buttonStyle(.borderedProminent).tint(.teal)
+                        if rooms.inviting || !rooms.members.isEmpty {
+                            Button("End room"){m.endRoom()}.buttonStyle(.plain).foregroundStyle(amber)
                         }
-                    } else {
-                        Text("On the other Mac, open Pairtone on the same Wi-Fi and choose Receive → Start receiving.")
-                            .fixedSize(horizontal:false,vertical:true).foregroundStyle(soft)
                     }
-                    if !rooms.notice.isEmpty {Text(rooms.notice).foregroundStyle(amber).fixedSize(horizontal:false,vertical:true)}
-                }.padding(17).pane(23).disabled(m.busy)
+                    if !rooms.code.isEmpty {
+                        HStack {
+                            Text(rooms.code).tracking(6).font(.system(size:26,weight:.semibold,design:.monospaced))
+                                .foregroundStyle(seafoam).textSelection(.enabled)
+                            Spacer()
+                            Button("Lock room"){rooms.lock()}.buttonStyle(.bordered)
+                        }
+                        Text("In Join, guests choose "+rooms.name+" and enter this code. It expires in 2 minutes.")
+                            .fixedSize(horizontal:false,vertical:true)
+                    } else if rooms.members.count<4 {
+                        if rooms.members.isEmpty {
+                            Text("Invite up to four Macs on this Wi-Fi. Guests listen unless you allow them to share.")
+                        }
+                        Button {rooms.invite()} label:{
+                            Label(rooms.inviting ? "Opening…" : rooms.members.isEmpty ? "Create room":"New invite code",
+                                  systemImage:"person.badge.plus")
+                                .font(.system(size:14,weight:.semibold))
+                                .frame(maxWidth:.infinity,minHeight:39)
+                                .lens(Capsule(),tint:Color.teal.opacity(0.8)).contentShape(Capsule())
+                        }.buttonStyle(Press()).disabled(rooms.inviting)
+                    }
+                    if !rooms.notice.isEmpty {Text(rooms.notice).foregroundStyle(amber)}
+                }.font(.system(size:12.5,weight:.medium)).foregroundStyle(soft)
+                    .fixedSize(horizontal:false,vertical:true).frame(maxWidth:.infinity,alignment:.leading)
+                    .padding(17).pane(23).disabled(m.busy)
             }
+            if rooms.live || m.checkingGroup {sharingPanel}
             if !rooms.members.isEmpty {
-                ScrollView {
-                    VStack(spacing:8){
-                        ForEach(rooms.members){room in RemoteTile(rooms:rooms,room:room)}
+                // One outer scroll view owns the panel. Keep all guest
+                // controls at their natural heights, including pending guests.
+                VStack(spacing:8){
+                    ForEach(rooms.members.sorted{!$0.ready && $1.ready}){room in
+                        RemoteTile(rooms:rooms,room:room)
                     }
-                }.frame(height:rooms.members.count==1 ? 126:210).disabled(m.busy)
+                }.disabled(m.busy)
             }
+            if !rooms.live && !m.checkingGroup && !rooms.members.isEmpty {sharingPanel}
+        }
+    }
+    private var sharingPanel:some View {
             VStack(alignment:.leading,spacing:10){
                 if rooms.live || m.checkingGroup {
                     if m.checkingGroup {
                         Text("Keep the room quiet. The second pass checks each Mac against the sender.").foregroundStyle(soft)
+                    }else if rooms.members.contains(where:{!$0.ready}){
+                        Text("Admit or decline waiting guests before measuring.").foregroundStyle(amber)
+                    }else if rooms.members.contains(where:{$0.contributing}){
+                        Text("Guests are sharing audio. Ask them to pause sharing before measuring.").foregroundStyle(seafoam)
                     }else if !m.result.isEmpty && rooms.members.allSatisfy({$0.checkedGap != nil}) {
                         Label(m.result,systemImage:"checkmark.circle.fill").foregroundStyle(seafoam)
                     }else{
@@ -329,9 +372,10 @@ private struct WiFiView:View {
                             .lens(Capsule(),tint:Color.teal.opacity(0.78)).contentShape(Capsule())
                     }.buttonStyle(Press())
                         .accessibilityLabel(m.checkingGroup && !m.cancelling ? "Cancel measurement":m.groupTitle)
-                        .disabled(m.cancelling || (m.busy && !m.checkingGroup))
+                        .disabled(m.cancelling || (m.busy && !m.checkingGroup) || (!m.checkingGroup && !rooms.canMeasure))
                 }else{
-                    Text("Shares all system audio, including calls and alerts. After sharing starts, pause playback to measure all Macs.")
+                    Text(!rooms.readyToShare ? "Admit or decline waiting guests before sharing." :
+                         "Everyone in the room will hear this Mac’s audio, including calls and alerts.")
                         .font(.system(size:12.5)).fixedSize(horizontal:false,vertical:true)
                 }
                 if m.localOnly && m.active && !rooms.live {
@@ -353,8 +397,6 @@ private struct WiFiView:View {
                         .font(.caption).foregroundStyle(seafoam).lineLimit(1)
                 }
             }.padding(17).pane(23)
-
-        }
     }
 }
 
@@ -363,51 +405,70 @@ private struct ListenPanel:View {
     @ObservedObject var listener:ReceiverModel
     @ObservedObject var rooms:Rooms
 
-    private var guidance:String {
-        if m.active {return "Pause playback, then turn off routing above before receiving audio."}
-        if !listener.active && !rooms.members.isEmpty {return "Starting reception will disconnect the Macs paired for sending."}
-        return listener.detail
-    }
-    private var note:String {
-        if listener.state == .ready {return "Code expires in 2 minutes. Share it privately."}
-        if listener.active {return "Pairtone keeps listening when you hide this panel."}
-        return "Set a comfortable speaker volume before connecting."
-    }
     var body:some View {
         VStack(spacing:9){
-            VStack(spacing:14){
-                Image(systemName:listener.state == .playing ? "waveform" : "hifispeaker.2.fill")
-                    .font(.system(size:30,weight:.medium)).foregroundStyle(seafoam)
-                    .frame(width:74,height:74).lens(Circle(),tint:seafoam.opacity(0.12))
-                    .accessibilityHidden(true)
-                VStack(spacing:5){
-                    Text(listener.name).font(.system(size:21,weight:.bold,design:.rounded))
-                        .lineLimit(1).minimumScaleFactor(0.75)
-                    Text(listener.active ? listener.state.rawValue:"Receive on this Mac")
-                        .foregroundStyle(listener.active ? seafoam:soft)
+            VStack(alignment:.leading,spacing:13){
+                HStack {
+                    Label(listener.active ? listener.host:"Join a room",systemImage:"person.2.fill")
+                        .font(.system(size:18,weight:.semibold)).lineLimit(1)
+                    Spacer()
+                    if !listener.active && !m.active && rooms.members.isEmpty && !rooms.inviting {
+                        Button {listener.detail="";listener.browse(false);listener.browse(true)} label:{Image(systemName:"arrow.clockwise")}
+                            .buttonStyle(.plain).help("Refresh rooms").accessibilityLabel("Refresh rooms")
+                    }
                 }
-                if listener.state == .ready {
-                    Text(listener.code).tracking(8)
-                        .font(.system(size:28,weight:.semibold,design:.monospaced))
-                        .foregroundStyle(seafoam).lineLimit(1).minimumScaleFactor(0.8)
-                        .textSelection(.enabled).frame(maxWidth:.infinity,minHeight:49)
-                        .background(.black.opacity(0.24),in:RoundedRectangle(cornerRadius:15))
+                if listener.active {
+                    Text(listener.detail).foregroundStyle(soft)
+                    if listener.state == .playing {
+                        Divider()
+                        Label(listener.contributing ? "Sharing this Mac’s audio":listener.allowed ? "Sharing allowed":"Listen only",
+                              systemImage:listener.contributing ? "waveform":"speaker.wave.2.fill")
+                            .foregroundStyle(seafoam)
+                        if listener.allowed {
+                            Text("Everyone hears your system audio, including calls and alerts. Pause playback before stopping or leaving.")
+                            Button {listener.share(!listener.contributing && !listener.opening)} label:{
+                                Text(listener.opening ? "Cancel opening":listener.contributing ? "Stop my audio":"Share my audio")
+                                    .frame(maxWidth:.infinity,minHeight:39)
+                                    .lens(Capsule(),tint:listener.contributing ? Color.red.opacity(0.65):Color.teal.opacity(0.8))
+                                    .contentShape(Capsule())
+                            }.buttonStyle(Press())
+                            if !listener.inputIssue.isEmpty {Text(listener.inputIssue).foregroundStyle(amber)}
+                        }else{
+                            Text("Ask the host to allow sharing if you want to play audio for everyone.").foregroundStyle(soft)
+                        }
+                    }
+                    Button {listener.stop();listener.browse(true)} label:{
+                        Label("Leave room",systemImage:"rectangle.portrait.and.arrow.right")
+                            .frame(maxWidth:.infinity,minHeight:36).lens(Capsule())
+                            .contentShape(Capsule()).foregroundStyle(amber)
+                    }.buttonStyle(Press())
+                }else if rooms.inviting || !rooms.members.isEmpty {
+                    Text("End your room in Host before joining another Mac.").foregroundStyle(amber)
+                }else if m.active {
+                    Text("Pause playback and turn off local routing above before joining.").foregroundStyle(amber)
+                }else{
+                    if let selected=listener.selection {
+                        Menu {
+                            ForEach(listener.choices){item in Button(item.name){listener.target=item.name;listener.code=""}}
+                        } label:{Text(selected.name).lineLimit(1)}
+                        HStack{
+                            TextField("Host’s 4-digit code",text:$listener.code)
+                                .textFieldStyle(.roundedBorder)
+                                .onChange(of:listener.code){_,v in listener.code=PairCode.clean(v)}
+                                .onSubmit {m.startListening()}
+                            Button("Join room"){m.startListening()}.buttonStyle(.borderedProminent)
+                                .tint(.teal).disabled(!PairCode.valid(listener.code) || m.busy)
+                        }
+                    }else{
+                        Text("On the other Mac, choose Host → Create room. Connect to the same Wi-Fi.")
+                        if listener.notice.isEmpty {Label("Looking for rooms…",systemImage:"wifi").foregroundStyle(seafoam)}
+                    }
+                    if !listener.detail.isEmpty {Text(listener.detail).foregroundStyle(amber)}
+                    if !listener.notice.isEmpty {Text(listener.notice).foregroundStyle(amber)}
+                    Text("Joining shares your Mac’s name with the host. You start as a listener. Set a comfortable speaker volume first.")
+                        .font(.system(size:12)).foregroundStyle(soft)
                 }
-                Text(guidance).multilineTextAlignment(.center).foregroundStyle(m.active ? amber:soft)
-                    .fixedSize(horizontal:false,vertical:true)
-                Button {
-                    if listener.active {listener.stop()} else {m.startListening()}
-                } label:{
-                    Label(listener.active ? "Stop receiving":"Start receiving",
-                          systemImage:listener.active ? "stop.fill":"antenna.radiowaves.left.and.right")
-                        .font(.system(size:14,weight:.semibold))
-                        .frame(maxWidth:.infinity,minHeight:42)
-                        .lens(Capsule(),tint:listener.active ? Color.red.opacity(0.65):Color.teal.opacity(0.8))
-                        .contentShape(Capsule())
-                }.buttonStyle(Press()).disabled(m.active || m.busy)
-                Text(note).font(.system(size:12)).foregroundStyle(soft)
-                    .multilineTextAlignment(.center).fixedSize(horizontal:false,vertical:true)
-            }.padding(20).frame(maxWidth:.infinity).pane()
+            }.fixedSize(horizontal:false,vertical:true).padding(20).frame(maxWidth:.infinity,alignment:.leading).pane()
             HStack {
                 Label("Built-in speakers",systemImage:"speaker.wave.2")
                 Spacer()
@@ -437,7 +498,8 @@ struct Content: View {
             Text("Pairtone").font(.system(size:22,weight:.bold,design:.rounded))
             Spacer()
             if m.mode == .receive && !m.active {
-                Label("Receive",systemImage:"arrow.down.circle")
+                Label(listener.contributing ? "Sharing":listener.active ? listener.state.rawValue:"Join",
+                      systemImage:listener.contributing ? "waveform":"arrow.down.circle").lineLimit(1)
                     .foregroundStyle(listener.active ? seafoam:soft)
             } else {
                 Text(state).font(.system(size:13,weight:.medium)).foregroundStyle(m.active ? seafoam:soft)
@@ -470,9 +532,7 @@ struct Content: View {
                 HStack(spacing:6) {
                     Text(m.keyMode == .fallback ? "⌃⌥↑ / ↓ / M" : m.keyMode == .arrowsOnly ? "⌃⌥↑ / ↓" : "Keys unavailable")
                     Spacer()
-                    Button("Enable volume keys"){m.requestKeys()}
-                        .buttonStyle(.plain).foregroundStyle(seafoam)
-                        .help("Allow Pairtone in Privacy & Security → Accessibility")
+                    Text("System volume unavailable").foregroundStyle(soft)
                 }.font(.system(size:12,weight:.semibold)).padding(.bottom,13)
             }
         }.padding(.horizontal,18).pane(28).disabled(m.busy || m.selected.isEmpty)
@@ -511,7 +571,7 @@ struct Content: View {
         } else if rooms.live {
             Text("Stop Wi-Fi sharing before measuring Bluetooth timing.")
         } else if m.selected.isEmpty {
-            Text(m.pinned ? "Waiting for " + m.autoName + " to reconnect." : "Connect a Bluetooth speaker here, or choose Send or Receive to play audio across Macs.")
+            Text(m.pinned ? "Waiting for " + m.autoName + " to reconnect." : "Connect a Bluetooth speaker here, or choose Host or Join to play audio across Macs.")
         } else if !m.mix.canMeasure {
             Text("Unmute both speakers and master volume to measure timing.").foregroundStyle(amber)
         } else if m.stage==3 || m.stage==4 {
@@ -653,8 +713,13 @@ struct Content: View {
                 setting("Check with tones on reconnect","waveform",Binding(get:{m.verify},set:{m.setVerify($0)})).disabled(m.busy)
             }
             }
-            setting("Use volume and mute keys","keyboard",Binding(get:{m.useKeys},set:{m.useKeys=$0}))
-                .help("Adjust or mute master volume while Pairtone is routing.")
+            setting("Link Master to macOS volume","speaker.wave.2",Binding(get:{m.useKeys},set:{m.useKeys=$0}))
+                .help("Volume keys and Master change the selected output. Starts at the quieter volume and keeps it when routing ends.")
+            if m.useKeys {
+                Text("Starts at the quieter level. System volume changes stay after routing stops.")
+                    .font(.system(size:11.5)).foregroundStyle(soft).fixedSize(horizontal:false,vertical:true)
+                    .frame(maxWidth:.infinity,alignment:.leading)
+            }
             setting("Open at login","power",Binding(get:{m.login},set:{m.setLogin($0)}))
             if !m.loginIssue.isEmpty {
                 Button(m.loginIssue){SMAppService.openSystemSettingsLoginItems()}.foregroundStyle(amber).buttonStyle(.plain)
@@ -674,11 +739,11 @@ struct Content: View {
             header
             Picker("Pairtone mode",selection:Binding(get:{m.mode},set:{m.selectMode($0)})){
                 Text("Speakers").tag(PanelMode.speakers)
-                Text(rooms.live ? "Sending":"Send").tag(PanelMode.send)
-                Text("Receive").tag(PanelMode.receive)
+                Text(rooms.live ? "Hosting":"Host").tag(PanelMode.send)
+                Text("Join").tag(PanelMode.receive)
             }.pickerStyle(.segmented).labelsHidden().disabled(m.busy || listener.active)
                 .frame(maxWidth:.infinity).padding(.horizontal,16).padding(.vertical,8).pane(21)
-                .help(listener.active ? "Stop receiving to change modes.":"Select how this Mac plays audio.")
+                .help(listener.active ? "Leave the room to change modes.":"Select how this Mac plays audio.")
             if m.mode == .receive {
                 ListenPanel(m:m,listener:listener,rooms:rooms)
             } else {

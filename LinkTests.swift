@@ -1,114 +1,150 @@
 import Foundation
 import Network
 
-// Exercise encrypted connections over loopback without touching any speakers.
 final class TestSpeaker:Speaker {
     var opened=false
-    var frames=0
     var gain:Float=0
-    var gotSilence=false
-    var isolated=false
-    var slot=0
-    var received:()->Void={}
+    var frames=[Int]()
     func openSpeaker()->String? {opened=true;return nil}
     func closeSpeaker(){opened=false}
     func setGain(_ value:Float){gain=value}
     func running()->Bool {true}
     func enqueue(_ data:Data,shift seconds:Double)->Bool {
-        precondition(opened && data.count==1040 && abs(seconds-0.020)<0.015)
-        if slot>0 {
-            // All four connections receive normal audio. During calibration,
-            // exactly one gets each tone and the others receive silence.
-            let audible=frames==0 || frames==slot
-            let expected:UInt8=audible ? 9 : 0
-            precondition(data.dropFirst(16).allSatisfy{$0==expected})
-        }else if frames==0 {
-            precondition(gain>0 && data.dropFirst(16).allSatisfy{$0==0})
-            isolated=true
-        }else if gain==0 {
-            precondition(data.dropFirst(16).allSatisfy{$0==0})
-            gotSilence=true
-        }else{
-            precondition(abs(gain-0.35)<0.001 && data.last==9)
+        precondition(opened && abs(seconds-0.020)<0.015)
+        let peak=data.withUnsafeBytes{raw in
+            (0..<((data.count-16)/4)).map{Int(raw.loadUnaligned(fromByteOffset:16+4*$0,as:Int16.self))}.max()!
         }
-        frames+=1
-        received()
+        frames.append(peak)
         return true
     }
 }
+final class SimCapture:GuestCapture {
+    let feed=PTFeed()
+    func begin()->String? {nil}
+    func stop(){}
+    func healthy()->Bool {true}
+}
 
 @main struct LinkTests {
-    static let hub=SenderHub(),output=TestSpeaker(),feed=PTFeed()
-    static let receiver=Receiver(output),secret=PairCode.random()
-    static var room=Room(id:UUID(),name:"Loopback",trim:20)
-    static var rejected=false
+    static let hub=SenderHub(),feed=PTFeed(),secret=PairCode.random()
+    static var guests=[Receiver](),speakers=[TestSpeaker](),captures=[SimCapture]()
+    static var admitted=[Room]()
+    static var grants=Set<Int>(),started=Set<Int>(),sources=Set<UUID>()
     static var port:NWEndpoint.Port!
-    static func connect(_ code:String){
-        hub.add(room,NWConnection(host:"127.0.0.1",port:port,using:parameters(localTest:true)),code:code)
+    static var rejected=false, locked=false
+    static var wrong=Receiver(TestSpeaker())
+    static func socket()->NWConnection {
+        NWConnection(host:"127.0.0.1",port:port,using:parameters(localTest:true))
     }
-    static func send(_ target:Int=0){
-        var audio=Data()
-        audio.put(nowSeconds()+0.24)
-        audio.append(contentsOf:[128,187,0,0,0,1,0,0])
-        audio.append(Data(repeating:9,count:1024))
-        hub.broadcast(audio,target:target)
+    static func wait(_ check:@escaping ()->Bool,_ then:@escaping ()->Void){
+        if check(){then();return}
+        transport.asyncAfter(deadline:.now()+0.01){wait(check,then)}
     }
-    static var simulators:[Receiver]=[]
-    static func testFour(){
-        let rooms=(1...4).map{Room(id:UUID(),name:"Test "+String($0),trim:20)}
-        var joined=0,finished=0
-        hub.joined={_ in
-            joined+=1
-            if joined==4 {
-                hub.setSlots(rooms.map{$0.id})
-                hub.route(feed,gain:0.5)
-                for target in 0...4 {send(target)}
+    static func addGuest(){
+        let idx=guests.count,output=TestSpeaker(),capture=SimCapture()
+        let guest=Receiver(output,makeSource:{capture})
+        speakers.append(output);guests.append(guest);captures.append(capture)
+        guest.permission={allowed,on,_,_ in
+            if allowed {grants.insert(idx)}else{grants.remove(idx)}
+            if on {started.insert(idx)}else{started.remove(idx)}
+        }
+        guest.join(socket(),code:secret)
+    }
+    static func frames(_ target:Int){
+        var frame=Data()
+        frame.put(nowSeconds()+0.24)
+        frame.append(contentsOf:[128,187,0,0,0,1,0,0])
+        frame.append(Data(repeating:9,count:1024))
+        hub.broadcast(frame,target:target)
+    }
+    static func groupTest(){
+        precondition(speakers.allSatisfy{!$0.opened})
+        hub.route(feed,gain:0.5)
+        for i in admitted.indices {
+            admitted[i].ready=true
+            admitted[i].trim=20
+            hub.update(admitted[i])
+        }
+        hub.setSlots(admitted.map{$0.id})
+        for slot in 0...4 {frames(slot)}
+        wait({speakers.allSatisfy{$0.frames.count==5}}){
+            for (i,output) in speakers.enumerated(){
+                precondition(abs(output.gain-0.35)<0.001)
+                for slot in 0...4 {precondition(output.frames[slot]==(slot==0 || slot==i+1 ? 2313:0))}
+            }
+            hub.setSlots([])
+            admitted[2].muted=true
+            hub.update(admitted[2])
+            frames(0)
+            wait({speakers.allSatisfy{$0.frames.count==6}}){
+                precondition(speakers[2].gain==0 && speakers[2].frames.last==0)
+                print("PASS: four encrypted guests, host admission, per-output mute, gain, clock fit and isolated calibration slots.")
+                mixTest()
             }
         }
-        for (i,room) in rooms.enumerated(){
-            let sink=TestSpeaker()
-            sink.slot=i+1
-            let receiver=Receiver(sink),pin=PairCode.random()
-            simulators.append(receiver)
-            receiver.listening={port in
-                let socket=NWConnection(host:"127.0.0.1",port:port,using:parameters(localTest:true))
-                hub.add(room,socket,code:pin)
-            }
-            sink.received={ [weak sink] in
-                guard sink?.frames==5 else{return}
-                finished+=1
-                if finished==4 {
-                    hub.finish()
-                    simulators.forEach{$0.stop()}
-                    simulators=[]
-                    print("PASS: four concurrent encrypted receivers, broadcast and individual calibration slots.")
-                    DispatchQueue.main.async {testListener()}
+    }
+    static func mixTest(){
+        guests[3].contribute(true)
+        precondition(started.isEmpty && sources.isEmpty)
+        for i in 0...1 {
+            admitted[i].allowed=true
+            hub.update(admitted[i])
+        }
+        wait({grants==[0,1]}){
+            precondition(started.isEmpty && sources.isEmpty)
+            guests.forEach{$0.contribute(true)}
+            wait({sources.count==2 && started==[0,1]}){
+                let when=nowSeconds()+0.24
+                for capture in captures {capture.feed.injectTone(when)}
+                wait({feed.queuedGuests()==2}){
+                    feed.renderTestMix(when-0.1)
+                    wait({speakers.allSatisfy{$0.frames.count==7}}){
+                        for i in [0,1,3] {
+                            let sample=speakers[i].frames.last!
+                            precondition((16000...16700).contains(sample),"mix peak: \(sample)")
+                        }
+                        precondition(speakers[2].frames.last==0)
+                        print("PASS: two guest captures plus host rendered through a single room mix, including both contributors.")
+                        admitted[0].allowed=false
+                        hub.update(admitted[0])
+                        wait({started==[1] && sources.count==1}){
+                            guests[0].contribute(true)
+                            precondition(started==[1])
+                            feed.renderTestMix(when-0.089)
+                            wait({speakers.allSatisfy{$0.frames.count==8}}){
+                                precondition((9400...10000).contains(speakers[3].frames.last!))
+                                guests[1].contribute(false)
+                                wait({sources.isEmpty}){
+                                    hub.route(nil,gain:0)
+                                    wait({speakers.allSatisfy{!$0.opened} && grants.isEmpty}){
+                                        hub.finish()
+                                        guests.forEach{$0.stop()}
+                                        print("PASS: listen-only enforcement, opt-in, revocation clears queued samples, guest stop and host pause.")
+                                        lockout()
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
-            receiver.start(room.name,pin,localTest:true)
         }
     }
-    static func testListener(){
-        let model=ReceiverModel()
-        precondition(!model.active && model.code.isEmpty)
-        model.start(localTest:true)
-        let first=model.code
-        precondition(PairCode.valid(first) && model.active)
-        model.start(localTest:true)
-        precondition(model.code==first)
-        model.stop()
-        precondition(!model.active && model.code.isEmpty)
-        model.start(localTest:true)
-        precondition(PairCode.valid(model.code))
-        model.onChange={ [model] in
-            guard model.state == .ready else{return}
-            model.onChange={}
-            model.stop()
-            precondition(!model.active && model.code.isEmpty)
-            print("PASS: start, stop, restart, fresh code and cleanup in the unified app.")
+    static func lockout(){
+        var count=0
+        hub.invitation={_,why in if why.contains("Three"){locked=true}}
+        hub.listening={port=$0;badCode()}
+        wrong.status={state,_ in
+            if state == .stopped {count+=1;if count<3 {transport.asyncAfter(deadline:.now()+0.04){badCode()}}}
+        }
+        hub.invite("Test",code:secret,localTest:true)
+        wait({locked}){
+            hub.finish()
+            print("PASS: invitation closes after three incorrect codes.")
             exit(0)
         }
     }
+    static func badCode(){wrong.join(socket(),code:secret=="0000" ? "0001":"0000")}
     static func main(){
         precondition(GroupResult.trims([4.3,-18.7],expected:2)==[-4,19])
         precondition(GroupResult.trims([151],expected:1)==nil)
@@ -116,18 +152,22 @@ final class TestSpeaker:Speaker {
         precondition(!GroupResult.verified([1.2],expected:2))
         precondition(!GroupResult.verified([1.2,-5.8],expected:2))
         precondition(GroupResult.verified([1.2,-4.7],expected:2))
-        let group=Rooms()
+        precondition(RoomListing.host("Older receiver")==nil)
+        precondition(RoomListing.host(RoomListing.advertise("Studio"))=="Studio")
+        precondition(RoomListing.advertise(String(repeating:"🍏",count:40)).utf8.count<=63)
+        print("PASS: versioned room names, legacy receiver filtering and Bonjour length limits.")
+        let group=Rooms(),browser=ReceiverModel()
         var first=Room(id:UUID(),name:"A",ready:true,trim:42)
         let second=Room(id:UUID(),name:"B",ready:true,trim:35)
         precondition(!PairCode.valid(PairCode.clean("12345")))
         let a=Destination(name:"A",address:.hostPort(host:"localhost",port:1234))
         let b=Destination(name:"B",address:.hostPort(host:"localhost",port:1235))
-        group.found=[b]
-        group.code="0123"
-        group.found=[a,b]
-        precondition(group.selection?.name=="B" && group.code=="0123")
-        group.found=[a]
-        precondition(group.selection?.name=="A" && group.code.isEmpty)
+        browser.found=[b]
+        browser.code="0123"
+        browser.found=[a,b]
+        precondition(browser.selection?.name=="B" && browser.code=="0123")
+        browser.found=[a]
+        precondition(browser.selection?.name=="A" && browser.code.isEmpty)
         group.members=[first,Room(id:UUID(),name:"pending")]
         precondition(group.available && !group.readyToShare)
         group.members=[first,second]
@@ -158,45 +198,33 @@ final class TestSpeaker:Speaker {
             clock.add(t,t+58+lag,t+58.001+lag,t+0.003+lag)
         }
         precondition(abs(clock.shift!+58)<0.000001)
+        let beforeBurst=clock.shift!
+        for i in 60..<69 {
+            let t=Double(i)
+            clock.add(t,t+58.080,t+58.081,t+0.082)
+        }
+        precondition(abs(clock.shift!-beforeBurst)<0.001)
+        print("PASS: queueing bursts cannot jump an established clock offset.")
         precondition(PairCode.valid(secret) && PairCode.valid("0007") && !PairCode.valid("12345"))
         precondition(PairCode.clean("0-0a09")=="0009" && !PairCode.valid("１２３４"))
-        receiver.listening={value in port=value; connect(secret=="0000" ? "0001":"0000")}
-        hub.left={_,_ in
-            if !rejected {
+        transport.async {
+            wrong.status={state,_ in
+                guard state == .stopped,!rejected else{return}
                 rejected=true
-                precondition(!output.opened)
-                transport.asyncAfter(deadline:.now()+0.2){connect(secret)}
+                precondition(admitted.isEmpty)
+                print("PASS: incorrect host code rejected before admission.")
+                transport.asyncAfter(deadline:.now()+0.05){addGuest()}
             }
-        }
-        hub.joined={_ in
-            precondition(rejected && !output.opened)
-            room.ready=true
-            hub.route(feed,gain:0.5)
-            hub.setSlots([room.id,UUID()])
-            send(2)
-            for _ in 0..<11 {send(1)}
-        }
-        output.received={
-            if output.frames==12 {
-                room.muted=true
-                hub.update(room)
-                send()
-            }else if output.frames==13 {
-                precondition(output.gotSilence && output.isolated)
-                hub.route(nil,gain:0)
+            hub.sharing={id,on in if on {sources.insert(id)}else{sources.remove(id)}}
+            hub.joined={room in
+                precondition(rejected && !room.ready && !room.allowed)
+                admitted.append(room)
+                if admitted.count<4 {addGuest()}else{transport.async{groupTest()}}
             }
+            hub.listening={port=$0;badCode()}
+            hub.invite("Test",code:secret,localTest:true)
         }
-        receiver.status={title,_ in
-            if title == .paired && output.frames==13 {
-                precondition(!output.opened)
-                hub.finish()
-                receiver.stop()
-                print("PASS: wrong code rejected, four-digit pairing, clock probes, stereo frames, gain, mute and stop.")
-                transport.async {testFour()}
-            }
-        }
-        transport.async {receiver.start("Test",secret,localTest:true)}
-        DispatchQueue.main.asyncAfter(deadline:.now()+15){fatalError("Loopback timeout")}
+        DispatchQueue.main.asyncAfter(deadline:.now()+18){fatalError("Loopback timeout")}
         dispatchMain()
     }
 }

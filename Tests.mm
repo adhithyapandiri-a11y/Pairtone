@@ -186,6 +186,119 @@ int main(){
         sink->render(25,receiver,100,[](int,int,float sample){assert(sample==0);});
     }
     puts("PASS: Wi-Fi timestamps, sample-rate conversion, buffer alignment, stale and malformed blocks.");
+    for(int src:{44100,48000})for(int dst:{44100,48000}){
+        auto sink=std::make_unique<relay::Playout>();
+        sink->volume=sink->gain=1;
+        relay::Block block{};
+        int cursor=0,clicks=0,zeros=0,total=0;
+        double worst=0,last=0,rms=0;
+        const double origin=81312.370240;
+        for(int pos=0;pos<dst*20;pos+=256){
+            while(cursor/double(src)<pos/double(dst)+.25){
+                const int frames=256;
+                block.when=origin+cursor/double(src)*(1.+62e-6);
+                block.rate=src;block.count=frames;
+                for(int i=0;i<frames;i++)for(int c=0;c<2;c++)
+                    block.pcm[i][c]=int16_t((.43+.31*sin(2*M_PI*440*(cursor+i)/src))*32767);
+                double shift=.00015*sin(floor(cursor/(.5*src))*1.2);
+                assert(sink->accept(&block,block.size(),shift));
+                cursor+=frames;
+            }
+            sink->render(origin+pos/double(dst),dst,256,[&](int i,int c,float sample){
+                if(c)return;
+                if(pos>dst/2){
+                    double step=std::abs(sample-last);
+                    worst=std::max(worst,step);
+                    if(step>.05)clicks++;
+                    if(sample<.01)zeros++;
+                    total++;
+                    rms+=sample*sample;
+                }
+                last=sample;
+            });
+        }
+        assert(clicks==0 && zeros==0 && worst<.025 && std::sqrt(rms/total)>.47);
+    }
+    puts("PASS: continuous host audio over clock corrections and 62 ppm drift at 44.1 / 48 kHz.");
+    // Capture a burst of 30 ms late or missing blocks and verify that
+    // interpolation never joins unrelated edges or repeats stale samples.
+    {
+        auto sink=std::make_unique<relay::Playout>();
+        sink->volume=sink->gain=1;
+        relay::Block b{};
+        b.rate=48000;b.count=480;
+        for(int part:{0,1,5,6}){
+            b.when=1+part*.010;
+            for(auto& pair:b.pcm)pair[0]=pair[1]=part<2?24000:-24000;
+            assert(sink->accept(&b,b.size(),0));
+        }
+        float prev=0;
+        sink->render(1,48000,3840,[&](int i,int c,float value){
+            if(c)return;
+            assert(std::abs(value-prev)<.02f);
+            if(i>=960 && i<2400)assert(value==0);
+            if(i==2700)assert(value<-.70f);
+            prev=value;
+        });
+        float data[6]={1,1,1,1,1,1};
+        AudioBufferList list={1,{{2,sizeof(data),data}}};
+        silenceBuffers(&list);
+        for(float v:data)assert(v==0);
+    }
+    puts("PASS: silent underruns, smooth fades on both edges and invalid output clearing.");
+    // All guests receive the same host frames with independent monotonic
+    // clocks, rate error and network bursts. Compare playback positions
+    // against the host, including the most negative allowed timing trim.
+    {
+        constexpr int sourceRate=48000;
+        constexpr int seconds=18;
+        constexpr double trims[]={-.150,-.017,.031,.150};
+        constexpr double clocks[]={-19.0,42.3,364.0,-210.7};
+        constexpr double skew[]={-.000080,.000062,.000090,-.000048};
+        double worstSpread=0;
+        std::array<std::array<double,seconds>,4> heard{};
+        for(int guest=0;guest<4;guest++){
+            auto sink=std::make_unique<relay::Playout>();
+            sink->volume=sink->gain=1;
+            int sent=0;
+            int rate=guest%2 ? 48000:44100;
+            double realRate=rate*(1+skew[guest]);
+            auto start=1500.+clocks[guest];
+            for(int pos=0;pos<seconds*realRate;pos+=256){
+                double elapsed=pos/realRate;
+                while(true){
+                    double t=sent/double(sourceRate);
+                    double lag=std::fmod(t+.17*guest,1.5)<.1?.162:.014;
+                    if(t+lag>elapsed)break;
+                    relay::Block b{};
+                    b.rate=sourceRate;b.count=480;
+                    b.when=1500+t+relay::leadTime;
+                    // A pulse every second, including pulses crossing a packet boundary.
+                    for(int j=0;j<480;j++)if((sent+j+20)%sourceRate<120)b.pcm[j][0]=20000;
+                    double estimate=clocks[guest]+.00018*std::sin(guest+t*2);
+                    assert(sink->accept(&b,b.size(),estimate+trims[guest]));
+                    sent+=480;
+                }
+                sink->render(start+elapsed,rate,256,[&](int i,int c,float v){
+                    if(c || v<.3)return;
+                    double observed=(pos+i)/realRate-trims[guest]-relay::leadTime;
+                    int id=int(std::round(observed));
+                    if(id>0 && id<seconds && !heard[guest][id])heard[guest][id]=observed;
+                });
+            }
+        }
+        for(int id=1;id<seconds;id++){
+            double lo=id,hi=id;
+            for(auto& guest:heard){
+                assert(guest[id]!=0);
+                lo=std::min(lo,guest[id]);
+                hi=std::max(hi,guest[id]);
+            }
+            worstSpread=std::max(worstSpread,hi-lo);
+        }
+        assert(worstSpread<.001);
+        printf("PASS: four simulated guest clocks, 162 ms bursts and ±150 ms trims. Worst timing error %.3f ms.\n",worstSpread*1000);
+    }
     Player p(44100);
     float left[2048]={},right[2048]={},src[2048]={};
     struct Stereo { UInt32 count; AudioBuffer buf[2]; } dest={2,{{2,sizeof(left),left},{2,sizeof(right),right}}};
