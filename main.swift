@@ -604,17 +604,6 @@ private final class GlassPanel: NSPanel {
 }
 
 private final class GlassHost: NSHostingView<Content> {
-    var resized:(()->Void)?
-    private var pending=false
-    override func invalidateIntrinsicContentSize(){
-        super.invalidateIntrinsicContentSize()
-        guard !pending,resized != nil else{return}
-        pending=true
-        DispatchQueue.main.async { [weak self] in
-            self?.pending=false
-            self?.resized?()
-        }
-    }
     override func acceptsFirstMouse(for event:NSEvent?) -> Bool {true}
 }
 
@@ -651,8 +640,10 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
         status.button?.action = #selector(toggle)
         model.onChange = { [weak self] in self?.updateIcon() }
         updateIcon()
-        let host = GlassHost(rootView:Content(m:model,rooms:model.rooms,listener:model.listener,dismiss:{[weak self] in self?.window.orderOut(nil)}))
-        host.sizingOptions = [.intrinsicContentSize]
+        let host = GlassHost(rootView:Content(m:model,rooms:model.rooms,listener:model.listener,
+            dismiss:{[weak self] in self?.window.orderOut(nil)},
+            resize:{[weak self] mode,height in self?.requestFit(mode,height)}))
+        host.sizingOptions = []
         window = GlassPanel(contentRect:NSRect(x:0,y:0,width:392,height:600),
                             styleMask:[.borderless],backing:.buffered,defer:false)
         window.isOpaque=false
@@ -668,15 +659,8 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
             guard let self,!self.window.isVisible else{return}
             self.feedback.show(mix)
         }
-        let scroll=NSScrollView()
-        scroll.drawsBackground=false
-        scroll.hasVerticalScroller=true
-        scroll.autohidesScrollers=true
-        scroll.scrollerStyle = .overlay
-        scroll.documentView=host
-        window.contentView=scroll
-        host.resized={ [weak self] in self?.fitPanel() }
-        fitPanel()
+        window.contentView=host
+        host.layoutSubtreeIfNeeded()
         model.showCountdown = { [weak self] in
             guard let self, !self.window.isVisible else{return}
             if self.model.hasPlayback {return}
@@ -707,33 +691,33 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
                     if let due=self.dismissAt,now>due {self.window.orderOut(nil);self.transient=false}
                 }
             }
-            if self.window.isVisible {self.fitPanel()}
+
         }
         timer=refreshTimer
         RunLoop.main.add(refreshTimer,forMode:.common)
     }
-    private var lastMode:PanelMode?
+    private var panelHeight:CGFloat=600
+    private var fitPending=false
+    private func requestFit(_ mode:PanelMode,_ height:CGFloat){
+        guard model.mode==mode,height>Content.chromeHeight,height.isFinite else{return}
+        panelHeight=ceil(height)
+        guard !fitPending else{return}
+        fitPending=true
+        // Finish the SwiftUI layout pass before resizing its AppKit container.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else{return}
+            self.fitPending=false
+            self.fitPanel()
+        }
+    }
     private func fitPanel(){
-        guard let scroll=window.contentView as? NSScrollView,
-              let host=scroll.documentView as? GlassHost else{return}
-        let height=ceil(host.fittingSize.height)
         let screen=window.screen ?? status.button?.window?.screen ?? NSScreen.main
-        let limit=screen.map{$0.visibleFrame.height-14} ?? height
-        let visible=min(height,limit)
-        let size=NSSize(width:392,height:height)
-        if host.frame.size != size {host.setFrameSize(size)}
-        if window.frame.height != visible {
-            var f=window.frame
-            let top=window.frame.maxY
-            f.size=NSSize(width:392,height:visible)
-            f.origin.y=max(top-visible,(screen?.visibleFrame.minY ?? 0)+7)
-            window.setFrame(f,display:true)
-        }
-        if lastMode != model.mode {
-            lastMode=model.mode
-            scroll.contentView.scroll(to:.zero)
-            scroll.reflectScrolledClipView(scroll.contentView)
-        }
+        let top=window.frame.maxY
+        let available=screen.map{max(Content.chromeHeight+60,top-$0.visibleFrame.minY-7)} ?? panelHeight
+        let visible=min(panelHeight,available)
+        guard window.frame.height != visible else{return}
+        window.setFrame(NSRect(x:window.frame.minX,y:top-visible,width:392,height:visible),
+                        display:false,animate:false)
     }
     func updateIcon(){
         let listening=model.listener.active
@@ -748,7 +732,6 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
             let frame=screen.visibleFrame
             window.setFrameTopLeftPoint(NSPoint(x:max(frame.minX+5,min(frame.maxX-399,bar.frame.midX-196)),y:frame.maxY-7))
         }else{window.center()}
-        lastMode=nil
         fitPanel()
         if activate {
             transient=false

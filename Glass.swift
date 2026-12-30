@@ -532,6 +532,9 @@ struct Content: View {
     @ObservedObject var rooms:Rooms
     @ObservedObject var listener:ReceiverModel
     var dismiss:()->Void = {}
+    var resize:(PanelMode,CGFloat)->Void
+    // Header, segmented control, two gaps and outer padding.
+    static let chromeHeight:CGFloat = 58 + 42 + 18 + 6
     var state:String {
         if m.stage==2 {return "Opening…"}
         if m.stage==5 {return "Stopping…"}
@@ -802,16 +805,8 @@ struct Content: View {
             }.buttonStyle(.plain).foregroundStyle(soft).font(.system(size:12,weight:.medium))
         }.padding(.horizontal,19).padding(.vertical,15).pane()
     }
-    var body:some View {
-        VStack(spacing:9){
-            header
-            Picker("Pairtone mode",selection:Binding(get:{m.mode},set:{m.selectMode($0)})){
-                Text("Speakers").tag(PanelMode.speakers)
-                Text(rooms.live ? "Hosting":"Host").tag(PanelMode.send)
-                Text("Join").tag(PanelMode.receive)
-            }.pickerStyle(.segmented).labelsHidden().disabled(m.busy || listener.active)
-                .frame(maxWidth:.infinity).padding(.horizontal,16).padding(.vertical,8).pane(21)
-                .help(listener.active ? "Leave the room to change modes.":"Select how this Mac plays audio.")
+    private var tabContents:some View {
+        VStack(spacing:9) {
             if m.mode == .receive {
                 ListenPanel(m:m,listener:listener,rooms:rooms)
             } else {
@@ -832,7 +827,37 @@ struct Content: View {
                 }
             }
         }
-        .padding(3).frame(width:392).fixedSize(horizontal:false,vertical:true)
+        .frame(width:386)
+        .fixedSize(horizontal:false,vertical:true)
+    }
+    var body:some View {
+        VStack(spacing:9){
+            header
+            Picker("Pairtone mode",selection:Binding(get:{m.mode},set:{ next in
+                var change=Transaction(animation:nil)
+                change.disablesAnimations=true
+                withTransaction(change){m.selectMode(next)}
+            })){
+                Text("Speakers").tag(PanelMode.speakers)
+                Text(rooms.live ? "Hosting":"Host").tag(PanelMode.send)
+                Text("Join").tag(PanelMode.receive)
+            }.pickerStyle(.segmented).labelsHidden().disabled(m.busy || listener.active)
+                .frame(maxWidth:.infinity).padding(.horizontal,16).frame(height:42).pane(21)
+                .help(listener.active ? "Leave the room to change modes.":"Select how this Mac plays audio.")
+            // Never scroll or vertically center the header during a size change.
+            // Each tab owns its scroll position and replaces the last one immediately.
+            ScrollView(.vertical) {
+                tabContents
+                    .onGeometryChange(for:CGFloat.self,of:{ $0.size.height }) { height in
+                        resize(m.mode,Self.chromeHeight+height)
+                    }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .id(m.mode)
+            .transition(.identity)
+            .frame(maxHeight:.infinity,alignment:.top)
+        }
+        .padding(3).frame(width:392,alignment:.top)
         .foregroundStyle(Color.white).font(.system(size:13,weight:.medium))
         .environment(\.colorScheme,.dark)
     }

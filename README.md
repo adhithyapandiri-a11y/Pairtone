@@ -1,10 +1,10 @@
-# Pairtone 2.3.0
+# Pairtone 2.3.1
 
 [Download Pairtone.dmg](https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest/download/Pairtone.dmg) · [ZIP](https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest/download/Pairtone.zip) · [Release notes](https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest)
 
 **[Listen in your browser](https://pairtone-listen.vercel.app)** with a six-digit web room code. Only the host needs the Mac app for web rooms.
 
-Install **Pairtone 2.3.0 build 17** on the host Mac. Local rooms still work with the 2.2.0 and 2.2.1 Mac apps. The universal download works on Apple silicon and Intel Macs running macOS 14.2 or later. Open the DMG, drag Pairtone to Applications, eject the disk image, then open Pairtone from Applications. Click the waveform in the menu bar to change modes.
+Install **Pairtone 2.3.1 build 18** on the host Mac. Local rooms still work with the 2.2.0 and 2.2.1 Mac apps. The universal download works on Apple silicon and Intel Macs running macOS 14.2 or later. Open the DMG, drag Pairtone to Applications, eject the disk image, then open Pairtone from Applications. Click the waveform in the menu bar to change modes. The title and tabs stay in place as you switch modes. Scroll below the tabs to see extra guests or settings.
 
 | Mode | What this Mac does |
 | --- | --- |
