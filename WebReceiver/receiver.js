@@ -1,3 +1,4 @@
+import {startPlayback} from './playback.js';
 import {Loudness} from './loudness.js';
 import {OpusDecoder} from 'opus-decoder';
 import {ClockFit,OutputClock,Timeline,clamp} from './timing.js';
@@ -54,6 +55,7 @@ function stop(message=''){
     clearTimeout(old.retry);
     old.ws?.close(4010,'Leave');
     if(old.audioType) try { navigator.audioSession.type=old.audioType; } catch {}
+    old.player?.close();
     old.ctx.close().catch(()=>{});
     old.decoder.ready.then(()=>old.decoder.free()).catch(()=>{});
     old.wake?.release().catch(()=>{});
@@ -108,7 +110,9 @@ async function stayAwake(s){
   } catch {}
 }
 function resume(s){
-  if(!s || s.ctx.state==='running') return;
+  if(!s || s!==session)return;
+  if(s.player?.stopped)s.player.play();
+  if(s.ctx.state==='running')return;
   s.ctx.resume().catch(()=>{if(session===s)$('resume').hidden=false;});
 }
 $('resume').onclick=()=>resume(session);
@@ -116,11 +120,15 @@ function foreground(){
   const s=session;
   if(!s || document.hidden) return;
   stayAwake(s);
-  resume(s);
+  if(!s.player?.paused)resume(s);
   if(s.ws?.readyState===WebSocket.CLOSED){
     clearTimeout(s.retry);
     connect(s);
   }else if(s.joined){
+    if(now()-s.health>25 && s.ws.readyState===WebSocket.OPEN){
+      s.ws.close(4002,'Stalled');
+      return;
+    }
     if(now()-s.last>3 && s.live)flush(s,true);
     s.health=now();
     probe(s);
@@ -129,6 +137,7 @@ function foreground(){
 document.addEventListener('visibilitychange',foreground);
 window.addEventListener('pageshow',foreground);
 window.addEventListener('online',foreground);
+document.addEventListener('resume',foreground);
 
 function play(s,bytes,t){
   const {ctx,fit}=s;
@@ -166,7 +175,7 @@ function play(s,bytes,t){
 function report(s){
   if(session!==s || !s.joined) return;
   const t=now();
-  const suspended=s.ctx.state!=='running';
+  const suspended=s.ctx.state!=='running' || s.player?.stopped===true;
   $('resume').hidden=!suspended;
   if(suspended) status('Tap to resume listening');
   else if(!s.live) status('Waiting for the host');
@@ -257,7 +266,7 @@ $('join').onsubmit=async e=>{
       }
     }catch{}
     s.gain.gain.value=0;
-    s.gain.connect(ctx.destination);
+    s.player=startPlayback(ctx,s.gain,()=>report(s),()=>resume(s));
     s.analyser=ctx.createAnalyser();
     s.analyser.fftSize=256;
     s.gain.connect(s.analyser);

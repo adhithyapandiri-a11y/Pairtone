@@ -82,7 +82,7 @@ final class WebEncoder {
 // Called only on the serial transport queue, outside the audio callback.
 // Closing a web room invalidates all in-flight sends, receives and timeouts.
 final class WebHost {
-    static let site="https://pairtone-listen.vercel.app"
+    static let site="https://pairtone.vercel.app"
     static let endpoint=URL(string:"wss://pairtone-live.pairtone-live.workers.dev/host")!
     var changed:(String,Int,Bool,String)->Void={_,_,_,_ in}
     private var socket:URLSessionWebSocketTask?

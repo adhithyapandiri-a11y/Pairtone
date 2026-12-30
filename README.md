@@ -2,7 +2,7 @@
 
 [Download Pairtone.dmg](https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest/download/Pairtone.dmg) · [ZIP](https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest/download/Pairtone.zip) · [Release notes](https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest)
 
-**[Listen in your browser](https://pairtone-listen.vercel.app)** with a six-digit web room code. Only the host needs the Mac app for web rooms.
+**[Listen in your browser](https://pairtone.vercel.app)** with a six-digit web room code. Only the host needs the Mac app for web rooms.
 
 Install **Pairtone 2.3.1 build 18** on the host Mac. Local rooms still work with the 2.2.0 and 2.2.1 Mac apps. The universal download works on Apple silicon and Intel Macs running macOS 14.2 or later. Open the DMG, drag Pairtone to Applications, eject the disk image, then open Pairtone from Applications. Click the waveform in the menu bar to change modes. The title and tabs stay in place as you switch modes. Scroll below the tabs to see extra guests or settings.
 
@@ -35,7 +35,7 @@ Click outside the panel to dismiss it. Routing, sharing and receiving continue i
 ## Listen together over the internet
 
 1. On the Mac, choose **Host → Create web room**. Click **Copy invite** and send it privately to your listeners.
-2. Guests open [pairtone-listen.vercel.app](https://pairtone-listen.vercel.app), enter the six digits and tap **Join room**. The page has its own volume, mute, sync status and **Leave room** controls. Browser volume starts at 100%. Pairtone automatically raises quiet streams and limits peaks before applying the host and listener volume settings. Start with a comfortable device volume. Leave the tab open. Pairtone keeps listening when minimized where the browser permits background audio. If the OS suspends playback, return to the tab and tap **Resume audio** if shown.
+2. Guests open [pairtone.vercel.app](https://pairtone.vercel.app), enter the six digits and tap **Join room**. The page has its own volume, mute, sync status and **Leave room** controls. Browser volume starts at 100%. Pairtone automatically raises quiet streams and limits peaks before applying the host and listener volume settings. Start with a comfortable device volume. Leave the tab open. Pairtone keeps listening when minimized where the browser permits background audio. If the OS suspends playback, return to the tab and tap **Resume audio** if shown.
 3. Check the listener count. **Anyone with the code can listen**, including to calls and alerts. **Lock room** prevents new listeners from joining. A briefly disconnected listener can return to a locked room from the same tab using a private session token. Pairtone reserves their spot for up to five minutes after a connection loss. **Leave room** releases the spot immediately while connected.
 4. Click **Start sharing**. **Stop sharing** pauses the stream. **End room** disconnects all listeners and invalidates the code. When the last listener leaves, sharing stops.
 
