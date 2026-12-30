@@ -1,13 +1,15 @@
-# Pairtone 2.2.1
+# Pairtone 2.3.0
 
 [Download Pairtone.dmg](https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest/download/Pairtone.dmg) · [ZIP](https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest/download/Pairtone.zip) · [Release notes](https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest)
 
-**Install 2.2.1 build 16 on each Mac to get in-app updates.** Rooms remain compatible with 2.2.0. Macs running a 2.2 preview or an older protocol should upgrade before joining. Install the same **Pairtone.app** on every Mac. The universal download works on Apple silicon and Intel Macs running macOS 14.2 or later. Open the DMG, drag Pairtone to Applications, eject the disk image, then open Pairtone from Applications. Click the waveform in the menu bar to change modes.
+**[Listen in your browser](https://pairtone-listen.vercel.app)** with a six-digit web room code. Only the host needs the Mac app for web rooms.
+
+Install **Pairtone 2.3.0 build 17** on the host Mac. Local rooms still work with the 2.2.0 and 2.2.1 Mac apps. The universal download works on Apple silicon and Intel Macs running macOS 14.2 or later. Open the DMG, drag Pairtone to Applications, eject the disk image, then open Pairtone from Applications. Click the waveform in the menu bar to change modes.
 
 | Mode | What this Mac does |
 | --- | --- |
 | **Speakers** | Plays through the built-in speakers alone or with a Bluetooth speaker using measured timing correction. |
-| **Host** | Creates a room, admits up to four guests, mixes approved audio and controls playback. Bluetooth is optional. |
+| **Host** | Hosts up to 32 browser listeners or a local room with up to four guest Macs. Bluetooth is optional. |
 | **Join** | Enters the host’s code, listens on built-in speakers and can share audio with permission. |
 
 The download is ad hoc signed and has no Apple notarization. macOS may block downloaded apps. You can also [build from source](#build-and-run). If upgrading from the first beta, quit both older apps before opening this version. Pairtone uses the previous sender’s saved speaker settings.
@@ -30,10 +32,21 @@ If you connect a Bluetooth speaker while routing to this Mac, **Speakers** now s
 
 Click outside the panel to dismiss it. Routing, sharing and receiving continue in the menu bar. Pause before switching off because regular macOS volume may be louder.
 
-## Play together
+## Listen together over the internet
+
+1. On the Mac, choose **Host → Create web room**. Click **Copy invite** and send it privately to your listeners.
+2. Guests open [pairtone-listen.vercel.app](https://pairtone-listen.vercel.app), enter the six digits and tap **Join room**. The page has its own volume, mute, sync status and **Leave room** controls. Keep it open and the device awake.
+3. Check the listener count. **Anyone with the code can listen**, including to calls and alerts. **Lock room** prevents new listeners from joining. Unlock it if someone needs to reconnect.
+4. Click **Start sharing**. **Stop sharing** pauses the stream. **End room** disconnects all listeners and invalidates the code. When the last listener leaves, sharing stops.
+
+Web rooms are listen-only. The Mac sends one stereo Opus stream to a Cloudflare relay over a secure WebSocket. The relay forwards it to each browser over a separate secure connection. The relay can access the audio in transit. Pairtone does not record it. Service quotas, network interruptions and device sleep can interrupt playback.
+
+The host normally delays playback by 800 ms to allow for internet delivery. Browsers estimate the host clock and continuously adjust playback without test tones or microphone access. **Synced to host clock** describes the playback schedule. The physical sound can still differ across devices, especially with Bluetooth. Use built-in speakers for the closest timing.
+
+## Play together on local Wi-Fi
 
 1. Connect the Macs to the same trusted Wi-Fi. Set comfortable hardware levels and pause playback while changing routes. Allow Local Network access when asked.
-2. On the host, open **Host → Create room**. Give the four-digit code privately to your guests. It expires after two minutes or three failed attempts. **Lock room** stops new invitations. A new code leaves admitted guests connected.
+2. On the host, open **Host → Create local room**. Give the four-digit code privately to your guests. It expires after two minutes or three failed attempts. **Lock room** stops new invitations. A new code leaves admitted guests connected.
 3. On each guest, stop local routing, choose **Join**, select the host’s Mac, enter the host’s code and click **Join room**. The host sees your Mac’s name. Names are self-reported, so verify who is joining before admission.
 4. The host clicks **Admit** for each trusted guest, then **Start sharing**. The host’s system audio goes to everyone, including a guest admitted during live playback. Each guest starts at 70% of Master. The speaker icon, slider and timing controls on each guest card adjust playback on that Mac.
 5. To let someone add audio, the host turns on **Allow sharing** for that Mac. The guest must then choose **Share my audio**. Allow system audio recording if asked. This shares all system playback, including calls and alerts. Listening alone requires no system audio capture or microphone access.
