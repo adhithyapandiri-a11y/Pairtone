@@ -35,3 +35,12 @@ for(let peer=0;peer<32;peer++){
 }
 assert.ok(worst<.005);
 console.log('PASS: 32 simulated receivers over 180 seconds, 44.1 and 48 kHz, drift, jitter and stale packet rejection. Worst scheduling error '+(worst*1000).toFixed(2)+' ms.');
+
+const {Runway}=require('./timing.js');
+const runway=new Runway();
+assert.ok(runway.ready(0,0,.04,false));
+assert.ok(!runway.ready(.02,.17,.04,false));
+assert.ok(runway.ready(.04,.19,.04,true));
+for(let i=0;i<150;i++)runway.ready(i*.02,.15+i*.02,.6,true);
+assert.ok(runway.ready(3,3.15,.04,false));
+console.log('PASS: adaptive restart after bursts, steady playback stays on the host timeline');

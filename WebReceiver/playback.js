@@ -1,7 +1,9 @@
-// Use one audible path. On Android the media element carries the room audio
+// Use one audible path. On mobile the media element carries the room audio
 // so Chrome can manage audio focus and transport controls in the background.
 export function startPlayback(ctx,source,onChange,resume){
-  if(!/Android/i.test(navigator.userAgent) || !ctx.createMediaStreamDestination){
+  const mobile=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+    (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
+  if(!mobile || !ctx.createMediaStreamDestination){
     source.connect(ctx.destination);
     return null;
   }
@@ -20,7 +22,7 @@ export function startPlayback(ctx,source,onChange,resume){
     player.pause();
     player.srcObject=null;
     if(sink){
-      source.disconnect(sink);
+      try{source.disconnect(sink);}catch{}
       for(const track of sink.stream.getTracks())track.stop();
     }
     if(controls){
@@ -37,11 +39,15 @@ export function startPlayback(ctx,source,onChange,resume){
   function play(){
     if(closed)return;
     paused=false;
-    player.play().catch(fallback);
+    player.play().catch(error=>{
+      if(closed || paused || error?.name==='AbortError')return;
+      fallback();
+    });
   }
   try{
     sink=ctx.createMediaStreamDestination();
     source.connect(sink);
+    player.setAttribute?.('playsinline','');
     player.srcObject=sink.stream;
     player.onpause=player.onplaying=state;
     player.onerror=fallback;

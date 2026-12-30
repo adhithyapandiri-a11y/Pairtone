@@ -1,6 +1,7 @@
 import ServiceManagement
 import Cocoa
 import SwiftUI
+import CoreImage.CIFilterBuiltins
 
 private let seafoam = Color(red:0.49,green:1,blue:0.86)
 private let sky = Color(red:0.58,green:0.85,blue:1)
@@ -291,6 +292,51 @@ private struct RemoteTile:View {
     }
 }
 
+private struct WebInvite:View {
+    let code:String
+    private final class InviteState:ObservableObject {
+        @Published var copied=false
+        let image:NSImage?
+        init(_ code:String){image=WebInvite.qr(code)}
+    }
+    @StateObject private var state:InviteState
+    init(code:String){
+        self.code=code
+        _state=StateObject(wrappedValue:InviteState(code))
+    }
+    static func link(_ code:String)->String {WebHost.site+"/#"+code}
+    static func qr(_ code:String)->NSImage? {
+        let filter=CIFilter.qrCodeGenerator()
+        filter.message=Data(link(code).utf8)
+        filter.correctionLevel="M"
+        guard let image=filter.outputImage else{return nil}
+        let scaled=image.transformed(by:CGAffineTransform(scaleX:6,y:6))
+        guard let cg=CIContext().createCGImage(scaled,from:scaled.extent) else{return nil}
+        return NSImage(cgImage:cg,size:scaled.extent.size)
+    }
+    var body:some View {
+        HStack(spacing:16) {
+            if let image=state.image {
+                Image(nsImage:image).resizable().interpolation(.none).frame(width:116,height:116)
+                    .padding(16).background(.white,in:RoundedRectangle(cornerRadius:14))
+                    .accessibilityLabel("Scan to join this web room")
+            }
+            VStack(alignment:.leading,spacing:10) {
+                Text("Scan to join").font(.headline).foregroundStyle(.white)
+                SwiftUI.Link("pairtone.vercel.app",destination:URL(string:Self.link(code))!)
+                    .foregroundStyle(seafoam).font(.system(size:12))
+                Button {
+                    NSPasteboard.general.clearContents()
+                    state.copied=NSPasteboard.general.setString(Self.link(code),forType:.string)
+                } label:{Label(state.copied ? "Copied":"Copy invite",systemImage:state.copied ? "checkmark":"doc.on.doc")}
+                .buttonStyle(.bordered).task(id:state.copied){
+                    if state.copied {try? await Task.sleep(for:.seconds(2));state.copied=false}
+                }
+            }
+        }
+    }
+}
+
 private struct WiFiView:View {
     @ObservedObject var m:Model
     @ObservedObject var rooms:Rooms
@@ -372,16 +418,8 @@ private struct WiFiView:View {
                     Button(rooms.webLocked ? "Unlock":"Lock room"){rooms.setWebLock(!rooms.webLocked)}
                         .buttonStyle(.bordered)
                 }
-                SwiftUI.Link(WebHost.site.replacingOccurrences(of:"https://",with:""),destination:URL(string:WebHost.site)!)
-                    .foregroundStyle(seafoam)
-                HStack{
-                    Label("\(rooms.listeners) of 32 listening",systemImage:"person.2")
-                    Spacer()
-                    Button("Copy invite"){
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString("Join Pairtone at "+WebHost.site+" with code "+rooms.webCode,forType:.string)
-                    }.buttonStyle(.bordered)
-                }
+                if !rooms.webLocked {WebInvite(code:rooms.webCode).id(rooms.webCode)}
+                Label("\(rooms.listeners) of 32 listening",systemImage:"person.2")
                 Text(rooms.webLocked ? "Locked. Current listeners stay connected." :
                      "Anyone with the code can join over the internet. Lock the room once everyone is in.")
                 if !rooms.available {Text("Waiting for a listener before sharing.").foregroundStyle(seafoam)}

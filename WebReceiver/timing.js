@@ -68,3 +68,20 @@ class Timeline {
 }
 
 if (typeof module !== 'undefined') module.exports = {ClockFit, OutputClock, Timeline, clamp};
+
+// Increase the restart runway after packet bursts, without moving an individual
+// listener off the shared host timeline. Stable playback uses the whole queue.
+class Runway {
+  previous=null;
+  jitter=0;
+  ready(when,arrival,lead,continuous){
+    const transit=arrival-when;
+    if(this.previous!==null){
+      const change=Math.min(0.25,Math.abs(transit-this.previous));
+      this.jitter=Math.max(this.jitter*0.97,change);
+    }
+    this.previous=transit;
+    return continuous || lead>=clamp(0.025+this.jitter,0.025,0.18);
+  }
+}
+if(typeof module!=='undefined')module.exports.Runway=Runway;

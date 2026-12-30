@@ -1,13 +1,48 @@
+import {invitation,readVolume,rememberVolume} from './invite.js';
 import {startPlayback} from './playback.js';
 import {Loudness} from './loudness.js';
 import {OpusDecoder} from 'opus-decoder';
-import {ClockFit,OutputClock,Timeline,clamp} from './timing.js';
+import {ClockFit,OutputClock,Timeline,Runway,clamp} from './timing.js';
 
 const $=id=>document.getElementById(id);
 const server='wss://pairtone-live.pairtone-live.workers.dev/listen';
 const now=()=>performance.now()/1000;
 const code=$('code');
 let session=null;
+$('volume').value=readVolume();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
+let installPrompt;
+window.addEventListener('beforeinstallprompt',event=>{
+  event.preventDefault();
+  installPrompt=event;
+  $('install').hidden=false;
+});
+$('install').onclick=async()=>{
+  $('install').hidden=true;
+  const prompt=installPrompt;
+  installPrompt=null;
+  await prompt?.prompt();
+};
+window.addEventListener('appinstalled',()=>{$('install').hidden=true;});
+function receiveInvite(){
+  const digits=invitation(location.hash);
+  if(!digits)return;
+  history.replaceState(null,'',location.pathname+location.search);
+  if(session)return;
+  code.value=digits;
+  $('intro').textContent='Your room code is ready. Tap Join room to listen.';
+  fail('');
+  paintDigits();
+}
+window.addEventListener('hashchange',receiveInvite);
+receiveInvite();
+code.addEventListener('paste',event=>{
+  const digits=invitation(event.clipboardData?.getData('text')||'');
+  if(!digits)return;
+  event.preventDefault();
+  code.value=digits;
+  code.oninput();
+});
 
 $('help').onclick=()=>$('guide').showModal();
 $('close').onclick=()=>$('guide').close();
@@ -20,6 +55,7 @@ function paintDigits() {
   });
 }
 code.oninput=()=>{
+  $('intro').textContent='Enter the six-digit code from your host.';
   const clean=code.value.replace(/\D/g,'').slice(0,6);
   if(code.value!==clean) code.value=clean;
   $('error').hidden=true;
@@ -51,6 +87,7 @@ function stop(message=''){
   session=null;
   if(old){
     clearInterval(old.watch);
+    clearTimeout(old.deadline);
     clearTimeout(old.probe);
     clearTimeout(old.retry);
     old.ws?.close(4010,'Leave');
@@ -61,6 +98,7 @@ function stop(message=''){
     old.wake?.release().catch(()=>{});
   }
   $('resume').hidden=true;
+  $('intro').textContent='Enter the six-digit code from your host.';
   $('player').hidden=true;
   $('join').hidden=false;
   $('note').textContent='Listen in your browser. No app required.';
@@ -84,17 +122,20 @@ function gain(){
 }
 $('mute').onclick=()=>{
   if(!session) return;
-  if(Number($('volume').value)===0){$('volume').value='65';session.muted=false;}
+  if(Number($('volume').value)===0){$('volume').value='65';rememberVolume('65');session.muted=false;}
   else session.muted=!session.muted;
   gain();
 };
-$('volume').oninput=()=>{if(session)session.muted=false;gain();};
+$('volume').oninput=()=>{rememberVolume($('volume').value);if(session)session.muted=false;gain();};
 
 function flush(s,clock=false) {
   for(const source of s.sources){source.stop();source.disconnect();}
   s.sources.clear();
   s.loudness=new Loudness();
   s.out=new OutputClock();
+  s.runway=new Runway();
+  s.edge.gain.cancelScheduledValues(0);
+  s.edge.gain.setValueAtTime(0,s.ctx.currentTime);
   s.timeline=new Timeline();
   s.first=null;
   s.late=0;
@@ -122,6 +163,7 @@ function foreground(){
   stayAwake(s);
   if(!s.player?.paused)resume(s);
   if(s.ws?.readyState===WebSocket.CLOSED){
+    if(!s.id)return;
     clearTimeout(s.retry);
     connect(s);
   }else if(s.joined){
@@ -136,7 +178,12 @@ function foreground(){
 }
 document.addEventListener('visibilitychange',foreground);
 window.addEventListener('pageshow',foreground);
-window.addEventListener('online',foreground);
+window.addEventListener('online',()=>{
+  if(document.hidden && session?.id && session.ws?.readyState===WebSocket.CLOSED){
+    clearTimeout(session.retry);
+    connect(session);
+  }else foreground();
+});
 document.addEventListener('resume',foreground);
 
 function play(s,bytes,t){
@@ -145,27 +192,35 @@ function play(s,bytes,t){
   const when=new DataView(bytes).getFloat64(0,true);
   const offset=s.out.sample(ctx,t);
   const target=when+fit.shift+offset;
+  const continuous=s.timeline.end>ctx.currentTime+.008 && Math.abs(when-s.timeline.rawEnd)<.002;
+  if(!s.runway.ready(when,t,target-ctx.currentTime,continuous)){s.late=t;return;}
   const frame=s.timeline.plan(when,.02,target,ctx.currentTime,ctx.sampleRate);
   if(!frame){s.late=t;return;}
   const pcm=s.decoder.decodeFrame(new Uint8Array(bytes,8));
-  if(pcm.errors.length || pcm.samplesDecoded!==960) throw Error('Invalid stereo packet');
+  if(pcm.errors.length || pcm.samplesDecoded!==960){
+    s.timeline=new Timeline();s.late=t;return;
+  }
   s.loudness.apply(pcm.channelData);
   const buffer=ctx.createBuffer(2,960,48000);
   for(let ch=0;ch<2;ch++) buffer.copyToChannel(pcm.channelData[ch],ch);
   const source=ctx.createBufferSource();
   source.buffer=buffer;
   source.playbackRate.value=.020*ctx.sampleRate/frame.frames;
-  source.connect(s.gain);
+  source.connect(s.edge);
   source.onended=()=>{s.sources.delete(source);source.disconnect();};
   s.sources.add(source);
   if(!frame.adjacent){
     for(const old of s.sources) if(old!==source && old.end>frame.start) old.stop(frame.start);
     s.first=frame.start;
-    for(let c=0;c<2;c++){
-      const samples=buffer.getChannelData(c);
-      for(let i=0;i<96;i++) samples[i]*=i/96;
-    }
+    s.edge.gain.cancelScheduledValues(frame.start);
+    s.edge.gain.setValueAtTime(0,frame.start);
+    s.edge.gain.linearRampToValueAtTime(1,frame.start+.006);
+  }else{
+    // Remove the pending tail only when its successor is already scheduled.
+    s.edge.gain.cancelScheduledValues(frame.start-.005);
   }
+  s.edge.gain.setValueAtTime(1,s.timeline.end-.004);
+  s.edge.gain.linearRampToValueAtTime(0,s.timeline.end);
   source.end=s.timeline.end;
   source.start(frame.start);
   source.stop(source.end);
@@ -188,7 +243,8 @@ function report(s){
 function probe(s){
   clearTimeout(s.probe);
   if(session!==s || s.ws?.readyState!==WebSocket.OPEN) return;
-  s.ws.send(JSON.stringify({type:'ping',a:now()}));
+  s.sent=now();
+  s.ws.send(JSON.stringify({type:'ping',a:s.sent}));
   s.probe=setTimeout(()=>probe(s),s.fit.shift===null?100:1000);
 }
 function connect(s){
@@ -198,13 +254,24 @@ function connect(s){
   const ws=new WebSocket(server,protocols);
   ws.binaryType='arraybuffer';
   s.ws=ws;
+  clearTimeout(s.deadline);
+  s.deadline=setTimeout(()=>{
+    if(session===s && s.ws===ws && !s.joined)ws.close(4002,'Timeout');
+  },12000);
   s.health=now();
   ws.onmessage=e=>{
     if(session!==s || ws!==s.ws) return;
     const t=now();
     s.health=t;
     try{
-      if(typeof e.data!=='string'){play(s,e.data,t);return;}
+      if(typeof e.data!=='string'){
+        // Hidden tabs can throttle timers. Use arriving audio to drive clock
+        // sampling too, especially during a background reconnect.
+        if(t-s.sent>(s.fit.shift===null ? 0.12 : 1.5))probe(s);
+        s.audioAt=t;
+        play(s,e.data,t);
+        return;
+      }
       const msg=JSON.parse(e.data);
       if(msg.type==='pulse'){probe(s);return;}
       if(msg.type==='pong'){
@@ -214,6 +281,7 @@ function connect(s){
       }
       if(msg.type==='joined'){
         if(s.id && s.id!==msg.session){stop('That room has ended. Ask for a new code.');return;}
+        clearTimeout(s.deadline);
         s.id=msg.session;
         s.token=msg.token;
         s.joined=true;
@@ -228,6 +296,7 @@ function connect(s){
       if(msg.type==='joined' || msg.type==='state'){
         s.master=clamp(msg.gain,0,1);
         if(!msg.live) flush(s);
+        if(!s.live && msg.live)s.audioAt=t;
         s.live=msg.live;
         gain();
         report(s);
@@ -236,6 +305,7 @@ function connect(s){
   };
   ws.onclose=e=>{
     if(session!==s || ws!==s.ws)return;
+    clearTimeout(s.deadline);
     const messages={4009:'This session moved to another connection.',4000:'The host ended this room.',4003:'The room is locked. Ask the host to unlock it.',
       4004:'Room not found. Check the code with your host.',4008:'All 32 listening spots are taken.'};
     if(messages[e.code]){stop(messages[e.code]);return;}
@@ -243,7 +313,8 @@ function connect(s){
     s.joined=false;
     s.live=false;
     flush(s,true);
-    status('Reconnecting…');
+    $('resume').hidden=true;
+    status(navigator.onLine?'Reconnecting…':'Offline · waiting for internet');
     s.retry=setTimeout(()=>connect(s),500*2**Math.min(5,s.attempts++));
   };
 }
@@ -265,6 +336,8 @@ $('join').onsubmit=async e=>{
         navigator.audioSession.type='playback';
       }
     }catch{}
+    s.edge=ctx.createGain();
+    s.edge.connect(s.gain);
     s.gain.gain.value=0;
     s.player=startPlayback(ctx,s.gain,()=>report(s),()=>resume(s));
     s.analyser=ctx.createAnalyser();
@@ -282,7 +355,8 @@ $('join').onsubmit=async e=>{
     connect(s);
     s.watch=setInterval(()=>{
       report(s);
-      if(!document.hidden && now()-s.health>25 && s.ws.readyState<2)s.ws.close(4002,'Stalled');
+      if(s.joined && s.ws.readyState===WebSocket.OPEN &&
+         (now()-s.health>20 || (s.live && now()-s.audioAt>8)))s.ws.close(4002,'Stalled');
     },250);
   }catch{
     if(!session && ctx)ctx.close().catch(()=>{});

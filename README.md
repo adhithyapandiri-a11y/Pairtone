@@ -1,10 +1,10 @@
-# Pairtone 2.3.1
+# Pairtone 2.5.0
 
 [Download Pairtone.dmg](https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest/download/Pairtone.dmg) · [ZIP](https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest/download/Pairtone.zip) · [Release notes](https://github.com/adhithyapandiri-a11y/Pairtone/releases/latest)
 
-**[Listen in your browser](https://pairtone.vercel.app)** with a six-digit web room code. Only the host needs the Mac app for web rooms.
+**[Listen in your browser](https://pairtone.vercel.app)** by scanning a QR code, opening an invite link or entering a six-digit room code. Only the host needs the Mac app for web rooms.
 
-Install **Pairtone 2.3.1 build 18** on the host Mac. Local rooms still work with the 2.2.0 and 2.2.1 Mac apps. The universal download works on Apple silicon and Intel Macs running macOS 14.2 or later. Open the DMG, drag Pairtone to Applications, eject the disk image, then open Pairtone from Applications. Click the waveform in the menu bar to change modes. The title and tabs stay in place as you switch modes. Scroll below the tabs to see extra guests or settings.
+Install **Pairtone 2.5.0 build 19** on the host Mac. Local rooms still work with the 2.2.0 and 2.2.1 Mac apps. The universal download works on Apple silicon and Intel Macs running macOS 14.2 or later. Open the DMG, drag Pairtone to Applications, eject the disk image, then open Pairtone from Applications. Click the waveform in the menu bar to change modes. The title and tabs stay in place as you switch modes. Scroll below the tabs to see extra guests or settings.
 
 | Mode | What this Mac does |
 | --- | --- |
@@ -34,10 +34,14 @@ Click outside the panel to dismiss it. Routing, sharing and receiving continue i
 
 ## Listen together over the internet
 
-1. On the Mac, choose **Host → Create web room**. Click **Copy invite** and send it privately to your listeners.
-2. Guests open [pairtone.vercel.app](https://pairtone.vercel.app), enter the six digits and tap **Join room**. The page has its own volume, mute, sync status and **Leave room** controls. Browser volume starts at 100%. Pairtone automatically raises quiet streams and limits peaks before applying the host and listener volume settings. Start with a comfortable device volume. Leave the tab open. Pairtone keeps listening when minimized where the browser permits background audio. If the OS suspends playback, return to the tab and tap **Resume audio** if shown.
+1. On the Mac, choose **Host → Create web room**. Show the QR code or click **Copy invite** and share the link privately. Anyone with the link can join an unlocked room.
+2. Guests scan the QR code or open the link and tap **Join room**. They can also enter the six digits manually at [pairtone.vercel.app](https://pairtone.vercel.app). The page has its own volume, mute, sync status and **Leave room** controls. Browser volume starts at 100% and remembers slider changes on this device when storage is available. Pairtone automatically raises quiet streams and limits peaks before applying the host and listener volume settings. Start with a comfortable device volume. Leave the tab open. Pairtone keeps listening when minimized where the browser permits background audio. If the OS suspends playback, return to the tab and tap **Resume audio** if shown.
 3. Check the listener count. **Anyone with the code can listen**, including to calls and alerts. **Lock room** prevents new listeners from joining. A briefly disconnected listener can return to a locked room from the same tab using a private session token. Pairtone reserves their spot for up to five minutes after a connection loss. **Leave room** releases the spot immediately while connected.
 4. Click **Start sharing**. **Stop sharing** pauses the stream. **End room** disconnects all listeners and invalidates the code. When the last listener leaves, sharing stops.
+
+To install the receiver, use **Install** when available or **Add to Home Screen** from your browser menu (Share on iPhone). The installed app opens the join screen. Live listening requires internet access. Pairtone caches the interface for offline launch and keeps the room code and reconnect credentials out of the cache. Opening an invite fills the code from the URL fragment and removes it from the address bar.
+
+The receiver uses the host timestamps to keep playback aligned. After a network interruption it skips audio that is too late and adjusts the amount of audio needed before resuming. Device output buffering, including Bluetooth and mobile playback, can still cause audible differences.
 
 Web rooms are listen-only. The Mac sends one stereo Opus stream to a Cloudflare relay over a secure WebSocket. The relay forwards it to each browser over a separate secure connection. The relay can access the audio in transit. Pairtone does not record it. Service quotas, network interruptions and device sleep can interrupt playback.
 
