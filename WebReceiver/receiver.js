@@ -1,4 +1,4 @@
-import {Boost} from './boost.js';
+import {Loudness} from './loudness.js';
 import {OpusDecoder} from 'opus-decoder';
 import {ClockFit,OutputClock,Timeline,clamp} from './timing.js';
 
@@ -80,11 +80,6 @@ function gain(){
   $('percent').textContent=(muted?0:v)+'%';
   s.gain.gain.setTargetAtTime(muted?0:s.master*v/100,s.ctx.currentTime,0.008);
 }
-function setBoost(on){
-  $('boost').setAttribute('aria-pressed',String(on));
-  $('boost').firstElementChild.textContent=on?'On':'Off';
-}
-$('boost').onclick=()=>setBoost($('boost').getAttribute('aria-pressed')!=='true');
 $('mute').onclick=()=>{
   if(!session) return;
   if(Number($('volume').value)===0){$('volume').value='65';session.muted=false;}
@@ -96,6 +91,7 @@ $('volume').oninput=()=>{if(session)session.muted=false;gain();};
 function flush(s,clock=false) {
   for(const source of s.sources){source.stop();source.disconnect();}
   s.sources.clear();
+  s.loudness=new Loudness();
   s.out=new OutputClock();
   s.timeline=new Timeline();
   s.first=null;
@@ -144,7 +140,7 @@ function play(s,bytes,t){
   if(!frame){s.late=t;return;}
   const pcm=s.decoder.decodeFrame(new Uint8Array(bytes,8));
   if(pcm.errors.length || pcm.samplesDecoded!==960) throw Error('Invalid stereo packet');
-  s.boost.apply(pcm.channelData,$('boost').getAttribute('aria-pressed')==='true');
+  s.loudness.apply(pcm.channelData);
   const buffer=ctx.createBuffer(2,960,48000);
   for(let ch=0;ch<2;ch++) buffer.copyToChannel(pcm.channelData[ch],ch);
   const source=ctx.createBufferSource();
@@ -252,8 +248,7 @@ $('join').onsubmit=async e=>{
     ctx=new AudioContext({latencyHint:'interactive'});
     const ready=ctx.resume();
     const decoder=new OpusDecoder({channels:2});
-    setBoost(false);
-    const s=session={boost:new Boost(),ctx,decoder,code:code.value,gain:ctx.createGain(),master:0,muted:false,attempts:0,
+    const s=session={ctx,decoder,code:code.value,gain:ctx.createGain(),master:0,muted:false,attempts:0,
       sources:new Set(),joined:false,last:0};
     try{
       if(navigator.audioSession){
