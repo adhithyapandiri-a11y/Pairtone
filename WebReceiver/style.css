@@ -41,6 +41,10 @@ p{margin:10px 0 0;font-size:15px;color:var(--soft)}
 #mute svg{width:22px;height:22px}
 #volume{width:100%;height:38px;cursor:pointer;accent-color:var(--mint);min-width:0}
 output{font-size:14px;min-width:40px;font-variant-numeric:tabular-nums}
+#boost{width:100%;justify-content:space-between;padding:0 14px;margin:-8px 0 16px;font-size:14px;background:#ffffff09}
+#boost span{color:var(--soft)}
+#boost[aria-pressed=true]{background:#7affda15}
+#boost[aria-pressed=true] span{color:var(--mint)}
 #leave{border:1px solid #ffffff24}
 dialog{width:min(430px,calc(100% - 32px));background:#191f22;padding:32px}
 dialog::backdrop{background:#050708b8;backdrop-filter:blur(8px)}
