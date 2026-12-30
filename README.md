@@ -35,8 +35,8 @@ Click outside the panel to dismiss it. Routing, sharing and receiving continue i
 ## Listen together over the internet
 
 1. On the Mac, choose **Host → Create web room**. Click **Copy invite** and send it privately to your listeners.
-2. Guests open [pairtone-listen.vercel.app](https://pairtone-listen.vercel.app), enter the six digits and tap **Join room**. The page has its own volume, mute, sync status and **Leave room** controls. Keep it open and the device awake.
-3. Check the listener count. **Anyone with the code can listen**, including to calls and alerts. **Lock room** prevents new listeners from joining. Unlock it if someone needs to reconnect.
+2. Guests open [pairtone-listen.vercel.app](https://pairtone-listen.vercel.app), enter the six digits and tap **Join room**. The page has its own volume, mute, sync status and **Leave room** controls. Leave the tab open. Pairtone keeps listening when minimized where the browser permits background audio. If the OS suspends playback, return to the tab and tap **Resume audio** if shown.
+3. Check the listener count. **Anyone with the code can listen**, including to calls and alerts. **Lock room** prevents new listeners from joining. A briefly disconnected listener can return to a locked room from the same tab using a private session token. Pairtone reserves their spot for up to five minutes after a connection loss. **Leave room** releases the spot immediately while connected.
 4. Click **Start sharing**. **Stop sharing** pauses the stream. **End room** disconnects all listeners and invalidates the code. When the last listener leaves, sharing stops.
 
 Web rooms are listen-only. The Mac sends one stereo Opus stream to a Cloudflare relay over a secure WebSocket. The relay forwards it to each browser over a separate secure connection. The relay can access the audio in transit. Pairtone does not record it. Service quotas, network interruptions and device sleep can interrupt playback.

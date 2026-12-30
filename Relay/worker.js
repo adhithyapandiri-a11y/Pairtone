@@ -1,5 +1,6 @@
 // One ephemeral room per code. There are no recordings, accounts or database writes.
 const maxGuests = 32;
+const graceMs = 5*60*1000;
 function deny(status) { return new Response(null,{status}); }
 function send(ws,data) {
   try { ws.send(typeof data === 'string' || data instanceof ArrayBuffer ? data : JSON.stringify(data)); }
@@ -41,11 +42,16 @@ export class AudioRoom {
     socket.accept();
     const response=new Response(null,{status:101,webSocket:client,
       headers:host ? {} : {'Sec-WebSocket-Protocol':'pairtone.v1'}});
-    if (!host && (!this.host || this.locked || this.guests.size>=maxGuests)) {
+    // A private per-listener credential allows the same tab to return through
+    // a lock without admitting anyone new or consuming a second slot.
+    const protocols=(request.headers.get('Sec-WebSocket-Protocol')||'').split(',').map(p=>p.trim());
+    const token=protocols.find(p=>/^resume\.[a-f0-9-]{36}$/.test(p))?.slice(7);
+    const returning=!host && token && [...this.guests].find(([,g])=>g.token===token);
+    if (!host && !returning && (!this.host || this.locked || this.guests.size>=maxGuests)) {
       close(socket,!this.host?4004:this.locked?4003:4008);
       return response;
     }
-    const id=host?0:++this.next;
+    const id=host?0:returning?returning[0]:++this.next;
     const peer={socket,last:Date.now(),epoch:0,messages:0};
     if (host) {
       this.host=peer;
@@ -53,13 +59,21 @@ export class AudioRoom {
       this.session=crypto.randomUUID();
       this.timer=setInterval(()=>this.health(),5000);
     } else {
+      peer.token=returning?token:crypto.randomUUID();
       this.guests.set(id,peer);
-      send(socket,{type:'joined',session:this.session,live:this.live,gain:this.gain});
+      if(returning && returning[1].socket) close(returning[1].socket,4009);
+      send(socket,{type:'joined',token:peer.token,session:this.session,live:this.live,gain:this.gain});
     }
     this.status();
     const remove=()=>this.remove(id,peer);
-    socket.addEventListener('close',remove);
-    socket.addEventListener('error',remove);
+    const disconnect=event=>{
+      if(host || event.code===4010 || event.code===1000 || event.code===1005){remove();return;}
+      if(this.guests.get(id)!==peer || !peer.socket)return;
+      peer.socket=null;
+      peer.until=Date.now()+graceMs;
+    };
+    socket.addEventListener('close',disconnect);
+    socket.addEventListener('error',disconnect);
     socket.addEventListener('message',e=>{
       if ((host?this.host:this.guests.get(id))!==peer) return;
       const now=Date.now();
@@ -80,7 +94,7 @@ export class AudioRoom {
       }
       if (msg.type==='pong' && [msg.a,msg.b,msg.c].every(Number.isFinite)) {
         const listener=this.guests.get(msg.id);
-        if (listener) send(listener.socket,{type:'pong',a:msg.a,b:msg.b,c:msg.c});
+        if (listener?.socket) send(listener.socket,{type:'pong',a:msg.a,b:msg.b,c:msg.c});
       } else if (msg.type==='state' && typeof msg.live==='boolean' && Number.isFinite(msg.gain)) {
         this.live=msg.live;
         this.gain=Math.min(1,Math.max(0,msg.gain));
@@ -93,7 +107,7 @@ export class AudioRoom {
     return response;
   }
   broadcast(data) {
-    for (const {socket} of this.guests.values()) send(socket,data);
+    for (const {socket} of this.guests.values()) if(socket) send(socket,data);
   }
   status() {
     if (this.host) send(this.host.socket,{type:'room',code:this.code,count:this.guests.size,locked:this.locked});
@@ -104,7 +118,7 @@ export class AudioRoom {
       this.host=null;
       this.live=this.locked=false;
       this.gain=0;
-      for (const {socket} of this.guests.values()) close(socket,4000);
+      for (const {socket} of this.guests.values()) if(socket) close(socket,4000);
       this.guests.clear();
     } else if (this.guests.get(id)===peer) {
       this.guests.delete(id);
@@ -118,7 +132,16 @@ export class AudioRoom {
       return;
     }
     for (const [id,peer] of this.guests) {
-      if (Date.now()-peer.last>16000) {close(peer.socket,4002);this.remove(id,peer);}
+      if(!peer.socket){
+        if(Date.now()>=peer.until)this.remove(id,peer);
+      } else if(Date.now()-peer.last>120000){
+        close(peer.socket,4002);
+        peer.socket=null;
+        peer.until=Date.now()+graceMs;
+      } else if(Date.now()-peer.last>3000) {
+        // Incoming messages can run even when timers in hidden tabs are throttled.
+        send(peer.socket,{type:'pulse'});
+      }
     }
   }
 }

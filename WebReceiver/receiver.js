@@ -32,7 +32,7 @@ code.onkeyup=code.onfocus=paintDigits;
 paintDigits();
 
 function status(text,good=false){
-  $('status').textContent=text;
+  if($('status').textContent!==text) $('status').textContent=text;
   $('status').classList.toggle('good',good);
 }
 function fail(text){
@@ -51,7 +51,8 @@ function stop(message=''){
     clearInterval(old.watch);
     clearTimeout(old.probe);
     clearTimeout(old.retry);
-    old.ws?.close();
+    old.ws?.close(4010,'Leave');
+    if(old.audioType) try { navigator.audioSession.type=old.audioType; } catch {}
     old.ctx.close().catch(()=>{});
     old.decoder.ready.then(()=>old.decoder.free()).catch(()=>{});
     old.wake?.release().catch(()=>{});
@@ -64,7 +65,9 @@ function stop(message=''){
   fail(message);
 }
 $('leave').onclick=()=>{stop();code.value='';paintDigits();code.focus();};
-window.addEventListener('pagehide',()=>stop());
+window.addEventListener('pagehide',event=>{
+  if(!event.persisted) stop();
+});
 function gain(){
   const s=session;
   if(!s) return;
@@ -107,13 +110,23 @@ function resume(s){
   s.ctx.resume().catch(()=>{if(session===s)$('resume').hidden=false;});
 }
 $('resume').onclick=()=>resume(session);
-document.addEventListener('visibilitychange',()=>{
+function foreground(){
   const s=session;
   if(!s || document.hidden) return;
   stayAwake(s);
   resume(s);
-  if(now()-s.last>3){flush(s,true);probe(s);}
-});
+  if(s.ws?.readyState===WebSocket.CLOSED){
+    clearTimeout(s.retry);
+    connect(s);
+  }else if(s.joined){
+    if(now()-s.last>3 && s.live)flush(s,true);
+    s.health=now();
+    probe(s);
+  }
+}
+document.addEventListener('visibilitychange',foreground);
+window.addEventListener('pageshow',foreground);
+window.addEventListener('online',foreground);
 
 function play(s,bytes,t){
   const {ctx,fit}=s;
@@ -167,16 +180,21 @@ function probe(s){
   s.probe=setTimeout(()=>probe(s),s.fit.shift===null?100:1000);
 }
 function connect(s){
-  const ws=new WebSocket(server,['pairtone.v1','room.'+s.code]);
+  if(session!==s)return;
+  const protocols=['pairtone.v1','room.'+s.code];
+  if(s.token) protocols.push('resume.'+s.token);
+  const ws=new WebSocket(server,protocols);
   ws.binaryType='arraybuffer';
   s.ws=ws;
   s.health=now();
   ws.onmessage=e=>{
     if(session!==s || ws!==s.ws) return;
     const t=now();
+    s.health=t;
     try{
       if(typeof e.data!=='string'){play(s,e.data,t);return;}
       const msg=JSON.parse(e.data);
+      if(msg.type==='pulse'){probe(s);return;}
       if(msg.type==='pong'){
         s.fit.add(msg.a,msg.b,msg.c,t);
         s.health=t;
@@ -185,12 +203,13 @@ function connect(s){
       if(msg.type==='joined'){
         if(s.id && s.id!==msg.session){stop('That room has ended. Ask for a new code.');return;}
         s.id=msg.session;
+        s.token=msg.token;
         s.joined=true;
         s.attempts=0;
         $('room').textContent='Room '+s.code.slice(0,3)+' '+s.code.slice(3);
         $('join').hidden=true;
         $('player').hidden=false;
-        $('note').textContent='Keep this page open while listening.';
+        $('note').textContent='Stay connected until you leave the room.';
         stayAwake(s);
         probe(s);
       }
@@ -205,15 +224,15 @@ function connect(s){
   };
   ws.onclose=e=>{
     if(session!==s || ws!==s.ws)return;
-    const messages={4000:'The host ended this room.',4003:'The room is locked. Ask the host to unlock it.',
+    const messages={4009:'This session moved to another connection.',4000:'The host ended this room.',4003:'The room is locked. Ask the host to unlock it.',
       4004:'Room not found. Check the code with your host.',4008:'All 32 listening spots are taken.'};
     if(messages[e.code]){stop(messages[e.code]);return;}
-    if(!s.id || s.attempts>=4){stop('Can’t reach the room. Check your connection and try again.');return;}
+    if(!s.id){stop('Can’t reach the room. Check your connection and try again.');return;}
     s.joined=false;
     s.live=false;
     flush(s,true);
     status('Reconnecting…');
-    s.retry=setTimeout(()=>connect(s),500*2**s.attempts++);
+    s.retry=setTimeout(()=>connect(s),500*2**Math.min(5,s.attempts++));
   };
 }
 $('join').onsubmit=async e=>{
@@ -228,6 +247,12 @@ $('join').onsubmit=async e=>{
     const decoder=new OpusDecoder({channels:2});
     const s=session={ctx,decoder,code:code.value,gain:ctx.createGain(),master:0,muted:false,attempts:0,
       sources:new Set(),joined:false,last:0};
+    try{
+      if(navigator.audioSession){
+        s.audioType=navigator.audioSession.type;
+        navigator.audioSession.type='playback';
+      }
+    }catch{}
     s.gain.gain.value=0;
     s.gain.connect(ctx.destination);
     s.analyser=ctx.createAnalyser();
@@ -245,7 +270,7 @@ $('join').onsubmit=async e=>{
     connect(s);
     s.watch=setInterval(()=>{
       report(s);
-      if(now()-s.health>10 && s.ws.readyState<2)s.ws.close();
+      if(!document.hidden && now()-s.health>25 && s.ws.readyState<2)s.ws.close(4002,'Stalled');
     },250);
   }catch{
     if(!session && ctx)ctx.close().catch(()=>{});
