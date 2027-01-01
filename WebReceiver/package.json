@@ -2,13 +2,14 @@
   "name": "pairtone-receiver",
   "private": true,
   "scripts": {
-    "build": "mkdir -p dist && cp index.html mark.svg style.css notices.txt sw.js manifest.webmanifest icon-*.png dist/ && esbuild receiver.js --bundle --platform=browser --target=safari15,chrome100 --minify --outfile=dist/receiver.js",
-    "test": "node timing.test.js && node loudness.test.js && node playback.test.js && node invite.test.js"
+    "build": "mkdir -p dist/test && cp index.html dist/test/index.html && cp retire-preview.js dist/test/sw.js && cp vercel.json index.html mark.svg style.css notices.txt sw.js manifest.webmanifest icon-*.png dist/ && esbuild receiver.js --bundle --platform=browser --target=safari15,chrome100 --minify --outfile=dist/receiver.js",
+    "test": "node timing.test.js && node resample.test.js && node pcm.test.js && node loudness.test.js && node playback.test.js && node invite.test.js"
   },
   "devDependencies": {
     "esbuild": "0.28.2"
   },
   "dependencies": {
+    "jsqr": "1.4.0",
     "opus-decoder": "0.7.12"
   }
 }

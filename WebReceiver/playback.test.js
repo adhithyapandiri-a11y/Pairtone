@@ -1,34 +1,29 @@
 const assert=require('node:assert/strict');
-const {startPlayback}=require('./playback.js');
+const {startPlayback,mediaRoute}=require('./playback.js');
 const actions={};
 const mediaSession={setActionHandler(name,handler){actions[name]=handler;}};
-Object.defineProperty(globalThis,'navigator',{value:{userAgent:'Desktop',mediaSession}});
+Object.defineProperty(globalThis,'navigator',{value:{mediaSession,audioSession:{type:'auto'}}});
 globalThis.MediaMetadata=class{};
-let element;
-globalThis.Audio=class{
-  constructor(){element=this;}
-  play(){this.paused=false;return Promise.resolve();}
-  pause(){this.paused=true;}
-};
-const outputs=new Set();
-const source={connect(node){outputs.add(node);},disconnect(node){outputs.delete(node);}};
-let stopped=false;
-const sink={stream:{getTracks:()=>[{stop(){stopped=true;}}]}};
-const ctx={destination:{},createMediaStreamDestination:()=>sink};
-assert.equal(startPlayback(ctx,source),null);
-assert.deepEqual([...outputs],[ctx.destination]);
-outputs.clear();
-navigator.userAgent='Android';
-const stream=startPlayback(ctx,source,()=>{},()=>stream.play());
-assert.deepEqual([...outputs],[sink]);
-assert.equal(element.srcObject,sink.stream);
-actions.pause();
-assert.ok(stream.paused && stream.stopped);
-actions.play();
-assert.ok(!stream.paused && !stream.stopped);
-stream.close();
-assert.ok(stopped && !element.srcObject && !actions.play && !actions.pause && !outputs.size);
-startPlayback(ctx,source,()=>{},()=>{}).play();
-element.onerror();
-assert.deepEqual([...outputs],[ctx.destination]);
-console.log('PASS: single audio path, pause, resume, track cleanup and direct fallback');
+globalThis.document=new EventTarget();
+const ctx={destination:{},createMediaStreamDestination(){assert.fail('Unexpected stream bridge');}};
+for(const ua of ['Android','iPhone','Desktop']){
+  navigator.userAgent=ua;
+  const restore=mediaRoute();
+  assert.equal(navigator.audioSession.type,'playback');
+  const outputs=[];
+  const source={connect(node){outputs.push(node);},disconnect(node){assert.equal(outputs.pop(),node);}};
+  const player=startPlayback(ctx,source,()=>{},()=>player.play());
+  for(let i=0;i<10;i++){
+    document.hidden=!document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+    assert.deepEqual(outputs,[ctx.destination]);
+  }
+  actions.pause();actions.pause();
+  assert.ok(player.paused && !outputs.length);
+  actions.play();actions.play();
+  assert.deepEqual(outputs,[ctx.destination]);
+  player.close();player.close();restore();
+  assert.equal(navigator.audioSession.type,'auto');
+  assert.ok(!actions.play && !actions.pause && !outputs.length);
+}
+console.log('PASS: direct stereo route retained across visibility changes, media controls and cleanup');

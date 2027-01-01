@@ -58,3 +58,8 @@ nav{display:flex;align-items:center}
 #install{color:var(--mint);font-size:14px;padding:0 10px}
 @media(max-width:370px){header{padding-inline:14px}#help,#install{font-size:12px;padding:0 6px;margin:0}.brand{gap:5px;font-size:19px}}
 @media(display-mode:standalone){header{padding-top:max(16px,env(safe-area-inset-top))}}
+#scan{width:100%;margin:10px 0 -10px;color:var(--mint);font-size:15px}
+#scanner{text-align:center}
+#scanner video{display:block;width:100%;aspect-ratio:1;object-fit:cover;border-radius:20px;margin:18px 0;background:#080c0f}
+#scanner button{margin:12px auto -10px;padding:0 18px;color:var(--mint)}
+@media(max-height:580px){#scanner video{max-width:45vh;margin:10px auto}#scanner{padding:20px}.display{height:56px}}

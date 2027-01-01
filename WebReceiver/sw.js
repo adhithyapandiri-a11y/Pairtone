@@ -1,8 +1,8 @@
 // Only static UI assets. Never store room data, live streams or credentials.
-const cacheName='pairtone-shell-2.5.0';
-const paths=['/','/receiver.js','/style.css','/mark.svg','/manifest.webmanifest','/icon-192.png','/icon-512.png'];
+const cacheName='pairtone-shell-stereo-v1';
+const paths=['/','/test/','/receiver.js','/style.css','/mark.svg','/manifest.webmanifest','/icon-192.png','/icon-512.png'];
 self.addEventListener('install',event=>event.waitUntil(
-  caches.open(cacheName).then(cache=>cache.addAll(paths))
+  caches.open(cacheName).then(cache=>cache.addAll(paths)).then(()=>self.skipWaiting())
 ));
 self.addEventListener('activate',event=>event.waitUntil((async()=>{
   for(const name of await caches.keys())if(name.startsWith('pairtone-shell-') && name!==cacheName)await caches.delete(name);

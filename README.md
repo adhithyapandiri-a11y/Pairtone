@@ -14,6 +14,14 @@ Install **Pairtone 2.5.0 build 19** on the host Mac. Local rooms still work with
 
 The download is ad hoc signed and has no Apple notarization. macOS may block downloaded apps. You can also [build from source](#build-and-run). If upgrading from the first beta, quit both older apps before opening this version. Pairtone uses the previous sender’s saved speaker settings.
 
+### Web listening
+
+[Pairtone](https://pairtone.vercel.app/) and the [older test link](https://pairtone.vercel.app/test/) open the same receiver. Use the host’s invite for the fastest connection. You can also scan a QR code or type the six digits. Scanning uses the camera locally and stops on a match, cancellation or when the page is hidden. Listening requires no microphone access.
+
+The Mac host determines the format shown under the player. Version 2.5 sends Opus stereo. The lossless Mac beta sends 32-bit stereo PCM, about 1.4 GB per hour per listener at 48 kHz before network overhead. Both formats use one direct playback path. The browser adjusts for clock drift and converts sample rates when needed.
+
+[Pairtone Studio](https://pairtone-studio.vercel.app/) hosts from the browser. Use [Studio’s join page](https://pairtone-studio.vercel.app/listen/) for Studio rooms. See the [Studio guide](WebStudio/README.md) for capture options and timing limits.
+
 ## Update Pairtone
 
 **Coming from 2.2.0 or earlier?** Pause playback, leave any room and quit Pairtone. Drag the new app into Applications and choose **Replace**. You can keep your settings and speaker corrections.
@@ -35,7 +43,7 @@ Click outside the panel to dismiss it. Routing, sharing and receiving continue i
 ## Listen together over the internet
 
 1. On the Mac, choose **Host → Create web room**. Show the QR code or click **Copy invite** and share the link privately. Anyone with the link can join an unlocked room.
-2. Guests scan the QR code or open the link and tap **Join room**. They can also enter the six digits manually at [pairtone.vercel.app](https://pairtone.vercel.app). The page has its own volume, mute, sync status and **Leave room** controls. Browser volume starts at 100% and remembers slider changes on this device when storage is available. Pairtone automatically raises quiet streams and limits peaks before applying the host and listener volume settings. Start with a comfortable device volume. Leave the tab open. Pairtone keeps listening when minimized where the browser permits background audio. If the OS suspends playback, return to the tab and tap **Resume audio** if shown.
+2. Guests scan the QR code or open the link and tap **Join room**. They can also enter the six digits manually at [pairtone.vercel.app](https://pairtone.vercel.app). The page has its own volume, mute, sync status and **Leave room** controls. Browser volume starts at 100% and remembers slider changes on this device when storage is available. The receiver preserves volume changes in the source. For older Opus streams it compensates for bass roll-off and limits peaks above full scale. Start with a comfortable device volume. Leave the tab open. Pairtone keeps listening when minimized where the browser permits background audio. If the OS suspends playback, return to the tab and tap **Resume audio** if shown.
 3. Check the listener count. **Anyone with the code can listen**, including to calls and alerts. **Lock room** prevents new listeners from joining. A briefly disconnected listener can return to a locked room from the same tab using a private session token. Pairtone reserves their spot for up to five minutes after a connection loss. **Leave room** releases the spot immediately while connected.
 4. Click **Start sharing**. **Stop sharing** pauses the stream. **End room** disconnects all listeners and invalidates the code. When the last listener leaves, sharing stops.
 
@@ -43,7 +51,7 @@ To install the receiver, use **Install** when available or **Add to Home Screen*
 
 The receiver uses the host timestamps to keep playback aligned. After a network interruption it skips audio that is too late and adjusts the amount of audio needed before resuming. Device output buffering, including Bluetooth and mobile playback, can still cause audible differences.
 
-Web rooms are listen-only. The Mac sends one stereo Opus stream to a Cloudflare relay over a secure WebSocket. The relay forwards it to each browser over a separate secure connection. The relay can access the audio in transit. Pairtone does not record it. Service quotas, network interruptions and device sleep can interrupt playback.
+Web rooms are listen-only. The Mac sends one stereo stream to a Cloudflare relay over a secure WebSocket. The relay forwards it to each browser over a separate secure connection. The relay can access the audio in transit. Pairtone does not record it. Service quotas, network interruptions and device sleep can interrupt playback.
 
 The host normally delays playback by 800 ms to allow for internet delivery. Browsers estimate the host clock and continuously adjust playback without test tones or microphone access. **Synced to host clock** describes the playback schedule. The physical sound can still differ across devices, especially with Bluetooth. Use built-in speakers for the closest timing.
 

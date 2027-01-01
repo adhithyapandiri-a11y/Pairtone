@@ -1,5 +1,9 @@
 export function invitation(text){
-  const match=/^(?:https:\/\/pairtone(?:-listen)?\.vercel\.app\/)?#([0-9]{6})$/.exec(text.trim());
+  if(/^\/listen\/?$/.test(globalThis.location?.pathname) && !text.trim().startsWith('#')){
+    if(!text.trim().startsWith(location.origin+'/listen/#'))return '';
+    return /^#([0-9]{6})$/.exec(text.trim().slice((location.origin+'/listen/').length))?.[1]??'';
+  }
+  const match=/^(?:https:\/\/pairtone(?:-listen)?\.vercel\.app\/(?:test\/?)?)?#([0-9]{6})$/.exec(text.trim());
   return match?.[1]??'';
 }
 export function readVolume(){

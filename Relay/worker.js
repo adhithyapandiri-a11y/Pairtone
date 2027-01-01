@@ -28,6 +28,15 @@ export default {
 };
 
 export class AudioRoom {
+  constructor(_,env){this.pcm=env?.PAIR_PCM==='1';this.studio=env?.STUDIO==='1';}
+  validAudio(bytes){
+    if(!this.pcm)return bytes.byteLength>=9 && bytes.byteLength<=1284;
+    if(bytes.byteLength<16)return false;
+    const v=new DataView(bytes),rate=v.getUint32(8,true),n=v.getUint32(12,true);
+    return Number.isFinite(v.getFloat64(0,true)) &&
+      [32000,44100,48000,88200,96000,176400,192000].includes(rate) &&
+      n===rate/50 && bytes.byteLength===16+8*n;
+  }
   guests=new Map();
   host=null;
   live=false;
@@ -62,7 +71,7 @@ export class AudioRoom {
       peer.token=returning?token:crypto.randomUUID();
       this.guests.set(id,peer);
       if(returning && returning[1].socket) close(returning[1].socket,4009);
-      send(socket,{type:'joined',token:peer.token,session:this.session,live:this.live,gain:this.gain});
+      send(socket,{type:'joined',token:peer.token,session:this.session,live:this.live,gain:this.gain,...(this.studio?{system:!!this.system}:{})});
     }
     this.status();
     const remove=()=>this.remove(id,peer);
@@ -77,11 +86,11 @@ export class AudioRoom {
     socket.addEventListener('message',e=>{
       if ((host?this.host:this.guests.get(id))!==peer) return;
       const now=Date.now();
-      if (now-peer.epoch>=1000) {peer.epoch=now;peer.messages=0;}
+      if (now-peer.epoch>=1000) {peer.epoch=now;peer.messages=0;peer.audio=0;}
       peer.last=now;
       if (++peer.messages>(host?600:25)) {close(socket,4001);remove();return;}
       if (e.data instanceof ArrayBuffer) {
-        if (host && this.live && e.data.byteLength>=9 && e.data.byteLength<=1284) this.broadcast(e.data);
+        if (host && this.live && this.validAudio(e.data) && (!this.pcm || (peer.audio=(peer.audio||0)+1)<=100)) this.broadcast(e.data);
         else {close(socket,4001);remove();}
         return;
       }
@@ -89,16 +98,26 @@ export class AudioRoom {
       try { if(e.data.length<512) msg=JSON.parse(e.data); } catch {}
       if (!msg) return;
       if (!host) {
-        if (msg.type==='ping' && Number.isFinite(msg.a)) send(this.host.socket,{type:'ping',id,a:msg.a});
+        if (msg.type==='ping' && Number.isFinite(msg.a)) {
+          const probe={type:'ping',id,a:msg.a};
+          if(this.studio){
+            if(Number.isFinite(msg.output)&&msg.output>=0&&msg.output<=1)probe.output=msg.output;
+            if(Number.isFinite(msg.rtt)&&msg.rtt>=0&&msg.rtt<=1.2)probe.rtt=msg.rtt;
+            if(Number.isFinite(msg.stamp)&&Number.isFinite(msg.lead)&&Math.abs(msg.lead)<=2){
+              probe.stamp=msg.stamp;probe.lead=msg.lead;
+            }
+          }
+          send(this.host.socket,probe);
+        }
         return;
       }
       if (msg.type==='pong' && [msg.a,msg.b,msg.c].every(Number.isFinite)) {
         const listener=this.guests.get(msg.id);
         if (listener?.socket) send(listener.socket,{type:'pong',a:msg.a,b:msg.b,c:msg.c});
       } else if (msg.type==='state' && typeof msg.live==='boolean' && Number.isFinite(msg.gain)) {
-        this.live=msg.live;
+        this.live=msg.live;this.system=this.studio && msg.system===true;
         this.gain=Math.min(1,Math.max(0,msg.gain));
-        this.broadcast(JSON.stringify({type:'state',live:this.live,gain:this.gain}));
+        this.broadcast(JSON.stringify({type:'state',live:this.live,gain:this.gain,...(this.studio?{system:!!this.system}:{})}));
       } else if (msg.type==='lock') {
         this.locked=!!msg.locked;
         this.status();

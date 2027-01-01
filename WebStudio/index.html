@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#090c0e"><title>Pairtone · Host a room</title>
+<link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/style.css">
+<script defer src="/host.js"></script></head>
+<body class="studio">
+<header><div class="brand"><img src="/mark.svg" width="32" height="32" alt="">Pairtone</div><a href="/listen/">Join a room <span aria-hidden="true">↗</span></a></header>
+<main data-enter><section>
+<div id="setup">
+<canvas id="bars" height="200" width="760" aria-hidden="true"></canvas>
+<h1>Host a room</h1>
+<p>Play together from your browser.</p>
+<div id="modes" role="group" aria-label="Audio source">
+<button data-mode="tab" aria-pressed="false">Tab</button>
+<button data-mode="system" aria-pressed="true">System</button>
+<button data-mode="file" aria-pressed="false">Audio file</button>
+</div>
+<p id="hint"></p>
+<input type="file" id="file" accept="audio/*" hidden>
+<button id="create" class="primary">Create room</button>
+<p class="fine" id="permission">You choose when to start sharing.</p>
+</div>
+<div id="live" hidden>
+<div class="row"><strong id="count">0 listeners</strong><button id="lock">Lock room</button></div>
+<div class="invite"><div id="qr"></div><div><small>ROOM CODE</small><h1 id="number"></h1><button id="copy">Copy invite link</button></div></div>
+<div id="meter"><div></div></div>
+<p id="state" role="status"></p>
+<p id="privacy"></p>
+<audio controls id="track" hidden></audio>
+<button class="primary" id="share">Start sharing</button>
+<button id="end">End room</button>
+</div>
+<p id="problem" role="alert" hidden></p>
+</section><p class="note">32-bit stereo PCM · 1.4 GB/hour at 48 kHz</p>
+</main></body></html>

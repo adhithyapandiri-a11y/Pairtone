@@ -1,0 +1,15 @@
+{
+  "name": "pairtone-studio",
+  "vars":{"PAIR_PCM":"1","STUDIO":"1"},
+  "main": "worker.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": {"enabled": false},
+  "durable_objects": {"bindings": [{"name":"ROOMS","class_name":"AudioRoom"}]},
+  "migrations": [{"tag":"v1","new_sqlite_classes":["AudioRoom"]}],
+  "ratelimits": [
+    {"name":"OPENS","namespace_id":"7371","simple":{"limit":10,"period":60}},
+    {"name":"JOINS","namespace_id":"7372","simple":{"limit":100,"period":60}}
+  ]
+}

@@ -1,0 +1,32 @@
+header a{color:var(--mint);font-size:14px;font-weight:550;text-decoration:none;padding:10px 0}
+header a:hover{text-decoration:underline;text-underline-offset:4px}
+.studio main{padding:12px 0 48px}
+.studio section{padding-bottom:26px}
+#bars{display:block;height:102px;margin:0 auto 22px}
+#modes{display:flex;background:#060a0da6;padding:5px;border:1px solid #ffffff12;border-radius:19px;margin:27px 0 12px}
+#modes button{flex:1;color:#b4c0c2;font-size:15px;border-radius:14px;min-height:41px}
+#modes [aria-pressed=true]{color:#fff;background:#333c40;box-shadow:inset 0 1px #ffffff21,0 3px 6px #0003}
+#hint,#privacy,#state{font-size:14px;line-height:1.5;text-wrap:pretty}
+#hint{min-height:63px}
+#file{width:100%;margin:12px 0;font-size:14px}
+#file::file-selector-button{border:0;background:#384244;border-radius:14px;padding:10px;color:white;margin-right:10px}
+#problem{color:#ffbc9c;font-size:14px}
+.studio .primary{margin-top:18px}
+.fine{font-size:13px;margin:14px auto 0}
+.row,.invite{display:flex;align-items:center;justify-content:space-between}
+.row{font-size:14px;border-bottom:1px solid #ffffff17;padding:0 0 12px}
+.row strong{font-weight:550}
+#lock,#copy{font-size:14px;color:var(--mint)}
+.invite{margin:26px auto;gap:12px;justify-content:space-around}
+#qr{width:40%;max-width:142px;border-radius:16px;background:white;overflow:hidden}
+#qr svg{width:100%;height:auto;display:block;stroke:none;shape-rendering:crispEdges}
+.invite small{font-size:10px;letter-spacing:2px;color:var(--soft)}
+#number{font-size:clamp(23px,7.8vw,35px);margin-top:5px;letter-spacing:.03em;font-variant-numeric:tabular-nums}
+#copy{margin:auto}
+#meter{height:5px;border-radius:8px;background:#ffffff17;overflow:hidden}
+#meter div{height:100%;background:var(--mint);transform:scaleX(0);transform-origin:left;transition:transform .08s}
+#state{color:var(--mint);margin-top:18px}
+#end{width:100%;margin-top:10px;color:#e6ebec;font-size:14px}
+#track{width:100%;margin-top:14px}
+@media(max-width:360px){#modes button{font-size:13px}.studio section{padding-inline:17px}.studio header{padding-inline:16px}}
+@media(max-height:700px){#bars{height:65px;margin-bottom:12px}.studio section{padding-top:18px}.studio main{padding-bottom:12px}}

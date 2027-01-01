@@ -44,3 +44,56 @@ assert.ok(runway.ready(.04,.19,.04,true));
 for(let i=0;i<150;i++)runway.ready(i*.02,.15+i*.02,.6,true);
 assert.ok(runway.ready(3,3.15,.04,false));
 console.log('PASS: adaptive restart after bursts, steady playback stays on the host timeline');
+
+const delayed=new ClockFit();
+for(const [i,rtt] of [.328,.444,.35,.358,.36,.37,.34].entries()){
+  const mid=i+10+rtt/2;
+  delayed.add(i,mid,mid,i+rtt);
+}
+assert.ok(Math.abs(delayed.shift+10)<1e-6);
+assert.equal(delayed.add(0,0,0,5),false);
+assert.equal(delayed.add(1,2,1,1.1),false);
+assert.equal(delayed.add(NaN,1,1,1),false);
+const missing=new ClockFit();
+assert.equal(missing.target(100,0,0,0),null);
+assert.equal(missing.target(102,2,0,2),null);
+const first=missing.target(103,3,0,3);
+assert.ok(Math.abs(first-3.22)<1e-6);
+assert.ok(Math.abs(missing.target(103.02,3.08,0,3.08)-first-.02)<1e-6);
+assert.equal(missing.shift,null);
+for(let i=0;i<7;i++)missing.add(i,i+10.2,i+10.2,i+.4);
+assert.ok(Math.abs(missing.target(20.8,10,0,10)-10.8)<1e-6);
+console.log('PASS: 328–444 ms clock replies, invalid samples, missing replies and recovery');
+
+const studioTimeline=new Timeline(3.2);
+for(let i=0;i<400;i++){
+  const when=2+i/50;
+  const arrival=Math.max(.8,i/50+.12,i>=120?3.72:0);
+  const frame=studioTimeline.plan(when,.02,when+(i%2)*.0003,arrival,48000);
+  assert.ok(frame);
+  assert.equal(frame.adjacent,i>0);
+  assert.equal(frame.frames,960);
+  assert.ok(Math.abs(frame.start-when)<1e-8);
+}
+assert.equal(studioTimeline.plan(15,.02,15,10,48000),null);
+assert.equal(new Timeline().plan(2,.02,2,0,48000),null);
+console.log('PASS: two-second Studio start, clock warm-up, network stall and sub-millisecond jitter with no rate changes.');
+
+const burst=new ClockFit();
+for(let i=0;i<7;i++){
+  const a=i*.1, up=i===4?.025:.095;
+  burst.add(a,a+up,a+up,a+up+.025);
+}
+assert.ok(Math.abs(burst.shift)<1e-8);
+const startShift=burst.shift;
+for(let i=0;i<12;i++)burst.add(.9,.91,.91,.94);
+assert.ok(Math.abs(burst.shift-startShift)<.0005);
+console.log('PASS: one-sided startup congestion and batched clock replies');
+
+const asymmetry=new ClockFit();
+for(let i=0;i<12;i++){
+  const a=i*.1,up=.03+(i%3===0?.016:0),down=.03+(i%3!==0?.016:0);
+  asymmetry.add(a,a+up,a+up,a+up+down);
+}
+assert.ok(Math.abs(asymmetry.shift)<.00003,'independent delay spikes must cancel across probes');
+console.log('PASS: independent delays on outbound and inbound clock probes');
